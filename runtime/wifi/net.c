@@ -17,11 +17,14 @@
  */
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <libslirp.h>
 
@@ -45,6 +48,11 @@ static struct pollfd s_fds[MAX_FDS];
 static int s_nfds;
 
 static FILE *s_pcap;
+
+/* The kept ends of sockets that replaced reset ones (end_resets_gently). */
+#define ENDED_MAX 32
+static int s_ended[ENDED_MAX];
+static unsigned s_ended_next;
 
 /* When the last frame went either way, in real time (pacing, below). */
 static int64_t s_last_frame_us = INT64_MIN / 2;
@@ -255,6 +263,10 @@ bool mdfw_net_start(void) {
 void mdfw_net_stop(void) {
   if (s_slirp) slirp_cleanup(s_slirp);
   s_slirp = NULL;
+  for (unsigned i = 0; i < ENDED_MAX; i++) {
+    if (s_ended[i]) close(s_ended[i]);
+    s_ended[i] = 0;
+  }
   s_rx_count = 0;
   if (s_pcap) fclose(s_pcap);
   s_pcap = NULL;
@@ -267,12 +279,43 @@ void mdfw_net_send(const void *frame, size_t len) {
   slirp_input(s_slirp, frame, (int)len);
 }
 
+/* A connection the server reset once it had sent everything: a CDN does,
+ * when this computer acknowledges data after the server has closed, which
+ * happens here because libslirp reads only as fast as the device takes it.
+ * libslirp would then drop the device's connection with the end of the
+ * response still in its buffer (tcp_drop), and the device sees a reset. On
+ * a real network the device would have read all of it and the server's
+ * FIN. So a reset socket with nothing left to read is replaced by one that
+ * reads as an orderly end: libslirp delivers what it holds, then a FIN.
+ * The replacement's other end stays open (writes to it never raise
+ * SIGPIPE) until a later reset needs its slot (s_ended). */
+static void end_resets_gently(void) {
+  for (int i = 0; i < s_nfds; i++) {
+    const struct pollfd *p = &s_fds[i];
+    if (!(p->events & POLLIN) || !(p->revents & (POLLIN | POLLHUP | POLLERR))) continue;
+    char c;
+    if (recv(p->fd, &c, 1, MSG_PEEK | MSG_DONTWAIT) >= 0 || errno != ECONNRESET) continue;
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) continue;
+    shutdown(pair[1], SHUT_WR);
+    if (dup2(pair[0], p->fd) < 0) {
+      close(pair[1]);
+    } else {
+      if (s_ended[s_ended_next]) close(s_ended[s_ended_next]);
+      s_ended[s_ended_next] = pair[1];
+      s_ended_next = (s_ended_next + 1) % ENDED_MAX;
+    }
+    close(pair[0]);
+  }
+}
+
 bool mdfw_net_service(void (*deliver)(const uint8_t *frame, size_t len)) {
   if (!s_slirp) return false;
   uint32_t timeout = 0;
   s_nfds = 0;
   fill_fds(&timeout);
   const int rc = poll(s_fds, (nfds_t)s_nfds, 0);
+  if (rc > 0) end_resets_gently();
   slirp_pollfds_poll(s_slirp, rc < 0, get_revents, NULL);
   s_serviced_us = real_us();
   /* Delivering one can bring more (an ARP reply, say). */

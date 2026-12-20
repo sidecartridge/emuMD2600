@@ -21,7 +21,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
+#ifdef __linux__
+#include <linux/sockios.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -44,15 +48,30 @@ static int s_fails;
 #define DEMO_FETCH 0x1234
 
 #define BIG_BYTES 40000
+/* Bigger than libslirp's buffer towards the device (64 KB), so some of it is
+ * still in that buffer when the server resets the connection. */
+#define RESET_BYTES 400000
 
 /* ---- a web server on this computer ----------------------------------- */
 
 static int s_port;
 
+/* Bytes sent but not yet acknowledged by the other end. */
+static int unacked(int s) {
+  int n = 0;
+#ifdef SO_NWRITE
+  socklen_t len = sizeof(n);
+  if (getsockopt(s, SOL_SOCKET, SO_NWRITE, &n, &len) != 0) n = 0;
+#else
+  if (ioctl(s, SIOCOUTQ, &n) != 0) n = 0;
+#endif
+  return n;
+}
+
 static void *serve(void *arg) {
   const int ls = *(int *)arg;
-  static char big[BIG_BYTES + 1];
-  for (int i = 0; i < BIG_BYTES; i++) big[i] = (i % 40 == 39) ? '\n' : (char)('a' + i % 26);
+  static char big[RESET_BYTES + 1];
+  for (int i = 0; i < RESET_BYTES; i++) big[i] = (i % 40 == 39) ? '\n' : (char)('a' + i % 26);
   for (;;) {
     const int s = accept(ls, NULL, NULL);
     if (s < 0) continue;
@@ -68,17 +87,40 @@ static void *serve(void *arg) {
       body = big;
       status = "200 OK";
     }
+    size_t body_len = body == big ? BIG_BYTES : 0;
+    /* A CDN's way: the whole body, its side closed, then a reset once the
+     * client sends anything more (here, after a moment). The client's
+     * computer has every byte; the reset must not lose any on the way to
+     * the device. */
+    const bool reset = !strncmp(req, "GET /reset ", 11);
+    if (reset) {
+      body = big;
+      body_len = RESET_BYTES;
+      status = "200 OK";
+    }
     if (!body) body = "Not here\n";
+    if (!body_len) body_len = strlen(body);
     char head[256];
     snprintf(head, sizeof(head),
              "HTTP/1.0 %s\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\n"
              "Connection: close\r\n\r\n",
-             status, strlen(body));
+             status, body_len);
     send(s, head, strlen(head), 0);
-    for (size_t off = 0, len = strlen(body); off < len;) {
+    for (size_t off = 0, len = body_len; off < len;) {
       const ssize_t w = send(s, body + off, len - off, 0);
       if (w <= 0) break;
       off += (size_t)w;
+    }
+    if (reset) {
+      /* As soon as the client's computer has acknowledged every byte, while
+       * libslirp still holds the end of it for the device. */
+      shutdown(s, SHUT_WR);
+      for (int i = 0; i < 2000 && unacked(s) > 0; i++) {
+        const struct timespec ms = {0, 1000000};
+        nanosleep(&ms, NULL);
+      }
+      const struct linger hard = {1, 0};
+      setsockopt(s, SOL_SOCKET, SO_LINGER, &hard, sizeof(hard));
     }
     close(s);
   }
@@ -235,6 +277,11 @@ int main(int argc, char **argv) {
   CHECK(run(options, status, answer, sizeof(answer), 0, NULL) == 1);
   CHECK(strstr(answer, "HTTP 200, 40000 bytes") != NULL);
   CHECK(strstr(answer, "abcdefghijklmnopqrstuvwxyzabcdefghijkl\r\n") != NULL);
+
+  /* A big body, then a reset from the server: every byte still arrives. */
+  snprintf(options, sizeof(options), "url=http://10.0.2.2:%d/reset\n", s_port);
+  CHECK(run(options, status, answer, sizeof(answer), 0, NULL) == 1);
+  CHECK(strstr(answer, "HTTP 200, 400000 bytes") != NULL);
 
   /* This computer fetching the device's own page, through a forward. */
   const int port = free_port();
