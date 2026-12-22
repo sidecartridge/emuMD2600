@@ -58,7 +58,8 @@ fi
 
 # Stella's configure and make build inside its own folder.
 cd "$SRC"
-[ -f config.mak ] || ./configure >&2
+# (its make refuses a configuration older than the configure script)
+[ config.mak -nt configure ] || ./configure >&2
 make -j"$JOBS" >&2
 
 # What it was built from, for mdfw run to compare.
