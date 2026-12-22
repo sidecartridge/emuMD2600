@@ -21,7 +21,9 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 CACHE=${EMUMD2600_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/emumd2600}
-STELLA_GIT=${STELLA_GIT:-https://github.com/sidecartridge/stella.git}
+# Over SSH while the fork is private; https://github.com/sidecartridge/stella.git
+# once it is public.
+STELLA_GIT=${STELLA_GIT:-git@github.com:sidecartridge/stella.git}
 # The fork's emumd2600 branch, as this version of emuMD2600 was made for.
 STELLA_COMMIT=${STELLA_COMMIT:-bb266961db6e6b01c7c1a5bdbf0c3b8acc35e396}
 # Where mdfw looks for it too (STELLA_SRC in tools/mdfw).
