@@ -147,6 +147,45 @@ the console, so a program that is still reading the cartridge runs wild, as it
 would there. The example leaves the cartridge first, and
 `examples/hello/mdfw-fails.ini` builds one that comes back too soon.
 
+### Bank switching
+
+A firmware with private-firmware's `banks.h` and `romemul.h` lists its
+`banks.c` in `mdfw.ini` as it is, and gives the same definitions as its own
+build:
+
+```ini
+[sources]
+files =
+    glue.c
+    ../rp/src/banks.c
+
+[compile]
+cflags = -DVCSROM_MASK=1
+
+[variables]
+report =
+    glue.c: vcsromBanks.switches
+    glue.c: vcsromBanks.current
+    glue.c: vcsromBanks.strays
+```
+
+- **What runs.** The firmware's own scheme says which reads switch and to which
+  bank, and its own banks in memory are served. Its `banks_start()` and
+  `banks_setPageWork()` are replaced by the runtime's, because their loops only
+  work on real pins. So a pass here says nothing about those loops or their
+  timing.
+- **Schemes.** F8, F6, F4, EF, DF, BF, JANE and F0. `banks_start()` returns
+  false for the others (RAM on the cartridge, slices, hotspots with A12 low, FE,
+  DPC+), and the log says why.
+- **The drive mask.** With `VCSROM_MASK` an entry has the byte in bits 0-7 and
+  the pins that are driven in bits 8-15. The pins that are not keep what the bus
+  had, and a write to such an address is no contention.
+- **The page work** is called at each switch to bank 0. A hotspot read while it
+  runs is served when it ends, and `vcsromPageWork.late` counts it.
+- **Alignment is not checked.** The board needs each bank aligned to its size,
+  8 KB with the mask. A computer only guarantees 4 KB, so `romemul_start()`
+  accepts that here and refuses it on the board.
+
 ### The report
 
 `--report FILE` saves the end of a run as JSON: its status, the lines of each

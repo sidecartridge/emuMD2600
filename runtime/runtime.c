@@ -393,10 +393,11 @@ static emumd2600_answer_t cycles_until(const emumd2600_cycle_t *c) {
     mdfw_engine_cycle(c->addr);
     /* The byte is taken before what the cores do in this cycle. */
     const emumd2600_answer_t now = mdfw_engine_answer();
-    if (now.drive) mdfw_engine_set_data(now.data);
+    if (now.drive == 0xFF) mdfw_engine_set_data(now.data);
     if (mdfw_cycle() == last) {
       s_answer = now;
-      if (c->write || !now.drive) mdfw_engine_set_data(c->data);
+      if (c->write) mdfw_engine_set_data(c->data);
+      else mdfw_engine_set_data((now.data & now.drive) | (c->data & (uint8_t)~now.drive));
     }
     mdfw_turns_run();
     background();

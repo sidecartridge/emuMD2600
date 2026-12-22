@@ -442,6 +442,10 @@ def build(proj, verbose=False, jobs=None, clean=False):
     if force and os.path.exists(stamp):
         os.remove(stamp)  # until these flags have built everything
 
+    # A firmware's own bus loops give way to the runtime's model of them.
+    firmware = set(instead.get(s, s) for s in proj.sources)
+    modelled = ["-include", os.path.join(RUNTIME, "modelled.h")]
+
     work = []
     for src in srcs:
         obj = object_for(proj, src)
@@ -453,6 +457,7 @@ def build(proj, verbose=False, jobs=None, clean=False):
         os.makedirs(os.path.dirname(obj), exist_ok=True)
         cmd = (compiler(is_cxx(src)) + std_flags(proj, src) + flags
                + (net_cflags if src == net_c else [])
+               + (modelled if src in firmware else [])
                + ["-MMD", "-MP", "-c", src, "-o", obj])
         r = subprocess.run(cmd, capture_output=True, text=True)
         return src, cmd, r

@@ -80,6 +80,17 @@ build/board_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
 	$(CC) $(TEST_CFLAGS) -DMDFW_UUID='"01234567-89ab-4cde-8f01-23456789abcd"' runtime/*.c \
 		tests/board_test.c -lpthread -o $@
 
+# As mdfw builds a firmware's sources: runtime/modelled.h first.
+build/banks_test build/banks_mask_test: runtime/*.c runtime/*.h runtime/shim/*.h \
+		runtime/shim/*/*.h include/*.h tests/console.h tests/banks_test.c tests/banks/*
+	@mkdir -p build
+	$(CC) $(TEST_CFLAGS) $(BANKS_FLAGS) -Itests/banks -include runtime/modelled.h \
+		-c tests/banks/banks.c -o $@.o
+	$(CC) $(TEST_CFLAGS) $(BANKS_FLAGS) -Itests/banks runtime/*.c $@.o \
+		tests/banks_test.c -lpthread -o $@
+build/banks_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1
+build/banks_mask_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1 -DVCSROM_MASK=1
+
 build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
 		runtime/bluepad32/*.c runtime/bluepad32/shim/*.h runtime/bluepad32/shim/*/*.h \
 		include/*.h tests/console.h tests/bluepad32_test.c
@@ -88,14 +99,17 @@ build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.
 		tests/bluepad32_test.c -lpthread -o $@
 
 # These two wait 10 s for a core that never stops: beside the others.
-test: build/turns_test build/runtime_test build/main_test build/board_test \
-		build/bluepad32_test test-reboot
+test: build/turns_test build/runtime_test build/main_test build/board_test build/banks_test \
+		build/banks_mask_test \
+		build/banks_test build/banks_mask_test build/bluepad32_test test-reboot
 	rm -rf build/test-sd build/test-pads
 	build/turns_test stuck & a=$$!; build/turns_test printing & b=$$!; \
 		build/turns_test && wait $$a && wait $$b
 	build/runtime_test build/test-sd
 	build/main_test
 	build/board_test
+	build/banks_test
+	build/banks_mask_test
 	build/bluepad32_test build/test-pads
 
 test-bluetooth: build/bluepad32_test
@@ -122,5 +136,6 @@ stella:
 	stella/build-stella.sh
 
 clean:
-	rm -rf build/runtime_test build/main_test build/board_test build/bluepad32_test build/wifi_test \
+	rm -rf build/runtime_test build/main_test build/board_test build/banks_test \
+		build/banks_mask_test build/bluepad32_test build/wifi_test \
 		build/test-sd build/test-pads examples/*/build

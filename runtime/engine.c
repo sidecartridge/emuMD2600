@@ -11,6 +11,7 @@
  */
 #include "engine.h"
 
+#include "hardware/pio.h"
 #include "pico.h"
 #include "runtime.h"
 #include "turns.h"
@@ -23,6 +24,12 @@
 #define ROMEMUL_ROM_SIZE 4096
 typedef uint8_t RomemulEntry;
 #endif
+
+/* An entry is a byte, driven, or with the drive mask 16 bits: the byte, and
+ * above it the pins that are driven. */
+#define ENTRY_DRIVE(e) (sizeof(RomemulEntry) == 1 ? 0xFFu : (uint32_t)(e) >> 8 & 0xFFu)
+
+pio_hw_t mdfw_pio_hw[3];
 
 #define OFFSET_MASK (ROMEMUL_ROM_SIZE - 1u)
 #define CE 0x1000u
@@ -52,16 +59,22 @@ void mdfw_engine_reset(void) {
   memset(s_watch, 0, sizeof(s_watch));
   s_addr = 0;
   s_data = 0;
+  mdfw_banks_reset();
 }
 
 uint16_t mdfw_engine_addr(void) { return s_addr; }
 uint8_t mdfw_engine_data(void) { return s_data; }
 void mdfw_engine_set_data(uint8_t data) { s_data = data; }
 
+void mdfw_engine_serve(const void *bank) {
+  if (s_rom) s_rom = bank;
+}
+
 bool mdfw_engine_live(void) { return s_rom != NULL; }
 
 void mdfw_engine_cycle(uint16_t addr) {
   s_addr = addr;
+  mdfw_banks_cycle(addr);
   if (!(addr & CE)) return;
   const uint64_t now = mdfw_cycle();
   for (int i = 0; i < WATCHERS; i++) {
@@ -75,7 +88,8 @@ void mdfw_engine_cycle(uint16_t addr) {
 
 emumd2600_answer_t mdfw_engine_answer(void) {
   if (!s_rom || !(s_addr & CE)) return (emumd2600_answer_t){0, 0};
-  return (emumd2600_answer_t){(uint8_t)s_rom[s_addr & OFFSET_MASK], 0xFF};
+  const RomemulEntry e = s_rom[s_addr & OFFSET_MASK];
+  return (emumd2600_answer_t){(uint8_t)e, (uint8_t)ENTRY_DRIVE(e)};
 }
 
 /* ------------------------------------------------------------------ */
@@ -83,7 +97,7 @@ emumd2600_answer_t mdfw_engine_answer(void) {
 /* ------------------------------------------------------------------ */
 
 bool romemul_start(const RomemulEntry *rom) {
-  if (((uintptr_t)rom & (ROMEMUL_ROM_SIZE * sizeof(RomemulEntry) - 1u)) != 0 || s_rom) {
+  if (!mdfw_engine_aligned(rom, ROMEMUL_ROM_SIZE * sizeof(RomemulEntry)) || s_rom) {
     return false;
   }
   s_rom = rom;
