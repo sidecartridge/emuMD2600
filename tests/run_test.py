@@ -115,24 +115,31 @@ CHECKS = [
 ]
 
 
-def main():
-    with tempfile.TemporaryDirectory(prefix="run-test-") as tmp:
-        if sys.argv[1:] == ["--store"]:
-            for tv in ("pal", "ntsc"):
-                os.replace(picture(tmp, tv, 0), os.path.join(ROM, "bars-%s.png" % tv))
-            return 0
-        failed = 0
+def check_all(title, checks, prepare=None):
+    failed = 0
+    with tempfile.TemporaryDirectory(prefix="mdfw-test-") as tmp:
+        if prepare:
+            prepare(tmp)
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
-            jobs = [(name, pool.submit(check, tmp)) for name, check in CHECKS]
+            jobs = [(name, pool.submit(check, tmp)) for name, check in checks]
             for name, job in jobs:
                 try:
                     job.result()
                     print("  ok      %s" % name)
-                except (AssertionError, OSError) as e:
+                except Exception as e:  # whatever it is, the check failed
                     failed += 1
-                    print("  FAILED  %s: %s" % (name, e))
-    print("run_test: %s" % ("%d FAILED" % failed if failed else "OK"))
+                    print("  FAILED  %s: %s: %s" % (name, type(e).__name__, e))
+    print("%s: %s" % (title, "%d FAILED" % failed if failed else "OK"))
     return 1 if failed else 0
+
+
+def main():
+    if sys.argv[1:] != ["--store"]:
+        return check_all("run_test", CHECKS)
+    with tempfile.TemporaryDirectory(prefix="mdfw-test-") as tmp:
+        for tv in ("pal", "ntsc"):
+            os.replace(picture(tmp, tv, 0), os.path.join(ROM, "bars-%s.png" % tv))
+    return 0
 
 
 if __name__ == "__main__":

@@ -28,8 +28,8 @@
 /* Bumped on any incompatible change to the structures below. */
 #define EMUMD_PLUGIN_ABI 1
 
-/* The symbol every plugin exports: const emumd_plugin_t *emumd2600_plugin_v1(void) */
-#define EMUMD_PLUGIN_ENTRY "emumd2600_plugin_v1"
+/* The symbol every plugin exports: const emumd_plugin_t *emumd_plugin_v1(void) */
+#define EMUMD_PLUGIN_ENTRY "emumd_plugin_v1"
 
 /* What the emulator gives the firmware at power-on. */
 typedef struct {
@@ -66,6 +66,6 @@ typedef struct {
 typedef const emumd_plugin_t *(*emumd_plugin_entry_t)(void);
 
 /* What a plugin defines (EmuMD's runtime does it for you). */
-const emumd_plugin_t *emumd2600_plugin_v1(void);
+const emumd_plugin_t *emumd_plugin_v1(void);
 
 #endif /* EMUMD_PLUGIN_H */

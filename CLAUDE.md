@@ -41,6 +41,8 @@ These rules win over "Working style" below where the two differ.
 - This computer is shared: `JOBS=4 nice make stella`.
 - Stella's changes are committed in the fork, on its `emumd2600` branch. `stella/build-stella.sh` names
   the commit, so a change there needs the new commit here.
+- `include/emumd2600_plugin.h` is the interface with Stella and its fork has a copy: change both
+  together. `tests/plugin_test.py` checks Stella's side with a plug-in that has no firmware.
 - The code comes from EmuMD and still has parts for the Atari ST. Keep Neil Rackett's notices.
 
 ## Backlog

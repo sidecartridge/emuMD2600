@@ -44,21 +44,54 @@ then resetting it, which a board on the bus would notice.
 `--headless` opens no window and no sound device, does not follow real time,
 ignores your Stella settings and uses a fixed random seed, so the same run
 gives the same picture. `--log FILE` keeps what Stella says, and `--timeout N`
-stops it after N seconds. Anything after `--` goes to Stella as it is.
+stops it after N seconds. Anything after `--` goes to Stella as it is:
+`-- -resetat 20`, for one, switches the console off and on after frame 20.
 
 | Exit status | |
 | --- | --- |
 | 0 | every frame was run |
 | 1, 2 | `mdfw` or Stella could not start: read the message |
 | 3 | the ROM is missing, or is not one |
-| 4 | the picture could not be saved |
+| 4 | the picture or the report could not be saved |
 | 5 | told to quit before the last frame |
 | 6 | the emulation stopped by itself |
+| 10 | a `.mdfw`'s board jumped to Booster |
+| 11 | it drove the bus while the 6507 was writing |
+| 12 | its firmware failed |
+| 16 to 99 | its firmware ended the run with this code |
 | 124 | `--timeout` |
 | 128 + N | stopped by signal N: a crash |
 
 A ROM that shows a red screen still exits with 0: what counts as a pass is for
 the caller to decide.
+
+`--report FILE`, with `--headless`, saves what happened as JSON: the exit
+status and why the run ended, the scanlines of each frame (the first one is
+short: the ROM had not started its picture), the console's 128 bytes of RAM
+from `$80`, and what the board said if it ended the run.
+
+## Running a .mdfw
+
+A `.mdfw` is the cartridge: a library that Stella asks for its answer on every
+bus cycle of the 6507, through `include/emumd2600_plugin.h`. `mdfw build` does
+not make one for the Atari 2600 yet. The smallest one is the tests' own, which
+serves a ROM file:
+
+```sh
+cc -shared -fPIC -Iinclude tests/plugin/probe.c -lpthread -o probe.mdfw
+tools/mdfw run --tv pal -O rom=$PWD/tests/rom/bars-pal.bin probe.mdfw
+```
+
+| Option | |
+| --- | --- |
+| `-O KEY=VALUE` | an option of the `.mdfw`'s own; repeat it for more |
+| `--sd DIR` | the folder that is its microSD card |
+| `-V` | show its debug output |
+
+Stella's saved states, time machine and format changes are off with a `.mdfw`:
+its program cannot go back, and it was told the format at power-on. Reloading
+the ROM (Ctrl+R) switches the board off and on. With a window,
+a board that ends the run leaves you in Stella's debugger, with the reason.
 
 ## Checking
 

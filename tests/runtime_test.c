@@ -77,7 +77,7 @@ int main(int argc, char **argv) {
   snprintf(path, sizeof(path), "%s/Rott", sd);
   mkdir(path, 0777);
 
-  const emumd_plugin_t *p = emumd2600_plugin_v1();
+  const emumd_plugin_t *p = emumd_plugin_v1();
   CHECK(p->abi == EMUMD_PLUGIN_ABI);
   CHECK(strcmp(p->name, "test") == 0);
   const emumd_host_t host = {EMUMD_PLUGIN_ABI, sd, "a=1\nb=hello world\nflag;sd=x\nb=last;empty=",
