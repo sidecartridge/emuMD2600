@@ -34,6 +34,15 @@ These rules win over "Working style" below where the two differ.
   `git reset` (any form), `git clean`. He often edits files while an agent is running: the working
   tree is the source of truth.
 
+## Building and checking
+
+- `make stella` builds the pinned Stella, `make check` runs every check, `make check-linux` runs both
+  in a Linux container. `docs/GUIDE.md` has the details.
+- This computer is shared: `JOBS=4 nice make stella`.
+- Stella's changes are committed in the fork, on its `emumd2600` branch. `stella/build-stella.sh` names
+  the commit, so a change there needs the new commit here.
+- The code comes from EmuMD and still has parts for the Atari ST. Keep Neil Rackett's notices.
+
 ## Backlog
 
 `docs/epics/` holds the local backlog and is gitignored. Its format is the one in

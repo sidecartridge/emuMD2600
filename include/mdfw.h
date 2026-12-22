@@ -8,7 +8,7 @@
  *              small glue file that defines `mdfw_app` below, and the
  *              EmuMD runtime, which stands in for the RP2040 (Pico
  *              SDK, flash, FatFs, the cartridge bus). `mdfw build` puts
- *              them together; see docs/GUIDE.md.
+ *              them together; see docs/EMUMD-GUIDE.md.
  */
 
 #ifndef MDFW_H

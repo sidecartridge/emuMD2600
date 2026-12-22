@@ -1,14 +1,18 @@
-# EmuMD: SidecarTridge Multi-device emulation tools.
+# emuMD2600: Atari 2600 Multi-device emulation tools.
 # Copyright (C) 2026 Neil Rackett
+# Copyright (C) 2026 GOODDATA LABS SL
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
+#   make check     everything: the runtime's tests, the example's build and the
+#                  runs in Stella (needs make stella first)
+#   make check-linux  the same in a Linux container (Docker), Stella included
+#   make stella    emuMD2600's Stella (~/.cache/emumd2600)
 #   make           build the example firmware (examples/hello)
 #   make test      the runtime's self-test, Bluetooth's and the reboot test
+#   make test-run  mdfw run with no window
 #   make test-bluetooth  Bluetooth's alone (scripted controllers)
-#   make test-reboot     fresh RAM at a reboot, in a .mdfw as Hatari loads it
+#   make test-reboot     fresh RAM at a reboot, in a .mdfw as loaded
 #   make test-wifi Wi-Fi's, with examples/wifi (needs libslirp)
-#   make hatari    Hatari with Multi-device support, and EmuTOS 1.4
-#                  (~/.cache/emumd)
 #   make clean
 
 MDFW := tools/mdfw
@@ -16,8 +20,25 @@ CC ?= cc
 TEST_CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
 	-Iruntime/shim -Iinclude -Iruntime
 
-.PHONY: all example test test-bluetooth test-reboot test-wifi hatari clean
+.PHONY: all example check check-linux test test-run test-bluetooth test-reboot \
+	test-wifi stella clean
 all: example
+
+check: test example test-run
+	@echo "check: everything passes"
+
+test-run:
+	python3 tests/run_test.py
+
+# The sources are read from here and copied, so nothing is built in them.
+# Stella is kept in a volume, so only the first time is long. STELLA_GIT may
+# be a local clone.
+check-linux:
+	docker build -q -t emumd2600-linux tests/linux
+	docker run --rm -v "$(CURDIR)":/src:ro -v emumd2600-cache:/cache \
+		$(if $(wildcard $(STELLA_GIT)),-v "$(STELLA_GIT)":/stella.git:ro -e STELLA_GIT=/stella.git) \
+		-e EMUMD2600_CACHE=/cache -e JOBS=2 emumd2600-linux sh -ec \
+		'git clone -q /src /work && cd /work && make stella && make check'
 
 example:
 	$(MDFW) build -f examples/hello/mdfw.ini
@@ -65,8 +86,8 @@ build/wifi_test: tests/wifi_test.c include/emumd_plugin.h
 	@mkdir -p build
 	$(CC) -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Iinclude $< -lpthread -ldl -o $@
 
-hatari:
-	hatari/build-hatari.sh
+stella:
+	stella/build-stella.sh
 
 clean:
 	rm -rf build/runtime_test build/main_test build/bluepad32_test build/wifi_test \

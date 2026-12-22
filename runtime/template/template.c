@@ -272,7 +272,7 @@ void reset_jump_to_booster(void) {
 /* What the Booster's first run leaves in flash for this app: the global
  * settings say it is the app to boot, and the lookup table gives it the
  * first settings sector. A firmware with Wi-Fi gets a network name too
- * (any will do: see EmuMD's docs/GUIDE.md, Wi-Fi). */
+ * (any will do: see EmuMD's docs/EMUMD-GUIDE.md, Wi-Fi). */
 static void booster_first_run(void) {
   if (gconfig_init(CURRENT_APP_UUID_KEY) != GCONFIG_SUCCESS) {
     mdfw_log("first run: the Booster's set-up for %s", CURRENT_APP_UUID_KEY);

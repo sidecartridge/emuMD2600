@@ -18,7 +18,7 @@ emulation: the `.uf2` is not used.
 In order: `emu/emumd/tools/mdfw` (the usual submodule), `mdfw` on
 `PATH`, or `<emumd>/tools/mdfw` — this skill's folder is
 `<emumd>/skills/emumd` (resolve symlinks with `pwd -P`). Below,
-`mdfw` means that script. Reference: `<emumd>/docs/GUIDE.md`, the API in
+`mdfw` means that script. Reference: `<emumd>/docs/EMUMD-GUIDE.md`, the API in
 `<emumd>/include/mdfw.h`, a minimal firmware in
 `<emumd>/examples/hello`.
 

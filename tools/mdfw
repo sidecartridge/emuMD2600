@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Neil Rackett
+# Copyright (C) 2026 GOODDATA LABS SL
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""mdfw - build SidecarTridge Multi-device firmware for EmuMD.
+"""mdfw - build Atari 2600 Multi-device firmware for emuMD2600.
 
 A .mdfw is a firmware's own C sources, a small glue file and the
-EmuMD runtime, built for this computer as one shared library that
-EmuMD's Hatari loads with --md-firmware (or as its last argument).
+emuMD2600 runtime, built for this computer as one shared library.
 mdfw.ini in the firmware's repository says which sources to use.
+From EmuMD's tools/mdfw (github.com/neilrackett/emumd at b2d60ff).
 
   mdfw init [DIR]          add mdfw.ini and emu/mdfw_app.c to a firmware
   mdfw build               build the .mdfw that mdfw.ini describes
-  mdfw run [FILE.mdfw]     run it in Hatari (builds first without FILE)
+  mdfw run ROM             run a plain ROM file in Stella (docs/GUIDE.md)
   mdfw info FILE.mdfw      say what a .mdfw is
   mdfw cart IMAGE          turn a cartridge image into a C array
-  mdfw hatari              build the Hatari that loads .mdfw files
+  mdfw stella              build emuMD2600's Stella
   mdfw skill install       give coding agents the EmuMD skill
 """
 
@@ -31,47 +32,42 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 RUNTIME = os.path.join(ROOT, "runtime")
 PLUGIN_ABI = 1
 SKILL = os.path.join(ROOT, "skills", "emumd")
-REPO_URL = "https://github.com/neilrackett/emumd.git"
+REPO_URL = "https://github.com/sidecartridge/emuMD2600.git"
 
-# EmuMD's Hatari is built once per user, not inside each project (where
-# EmuMD is typically a submodule), in a folder for the fork's commit that
-# build-hatari.sh names, so projects that pin different EmuMDs each keep
-# their own; build-hatari.sh uses the same place.
-CACHE = os.environ.get("EMUMD_CACHE") or os.path.join(
-    os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "emumd")
-
-
-def pinned_hatari_commit():
-    if os.environ.get("HATARI_COMMIT"):
-        return os.environ["HATARI_COMMIT"]
-    with open(os.path.join(ROOT, "hatari", "build-hatari.sh")) as f:
-        return re.search(r"HATARI_COMMIT=\$\{HATARI_COMMIT:-([0-9a-f]+)\}", f.read()).group(1)
+# emuMD2600's Stella is built once per user, not inside each project (where
+# emuMD2600 is typically a submodule), in a folder for the fork's commit that
+# build-stella.sh names, so projects that pin different emuMD2600s each keep
+# their own; build-stella.sh uses the same place.
+CACHE = os.environ.get("EMUMD2600_CACHE") or os.path.join(
+    os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "emumd2600")
+BUILD_STELLA = os.path.join(ROOT, "stella", "build-stella.sh")
 
 
-HATARI_FORKS = os.path.join(CACHE, "hatari-forks")
-HATARI_SRC = os.path.join(HATARI_FORKS, pinned_hatari_commit()[:12])
-# Where older EmuMDs build theirs: mdfw hatari --prune leaves them alone.
-OLDER_HATARIS = {"hatari-fork": "older EmuMDs' shared Hatari",
-                 "hatari": "older EmuMDs' patched Hatari"}
-# Touched whenever mdfw run starts the Hatari in a folder, for --prune.
-LAST_RUN = ".emumd-last-run"
-# build-hatari.sh builds an app bundle on a Mac with Xcode, else a program.
-DEFAULT_HATARIS = [
-    os.path.join(HATARI_SRC, "build", "src", "Hatari.app", "Contents", "MacOS", "Hatari"),
-    os.path.join(HATARI_SRC, "build", "src", "hatari"),
-]
-# Downloaded by build-hatari.sh too; mdfw run's TOS unless told otherwise.
-DEFAULT_TOS = os.path.join(CACHE, "emutos-256k-1.4", "etos256uk.img")
-# What EmuMD's Hatari is built from (the script names the fork's commit):
-# build-hatari.sh stores their SHA-1 as .emumd-stamp, so a Hatari older
-# than this EmuMD is spotted.
-HATARI_INPUTS = ["hatari/build-hatari.sh", "include/emumd_plugin.h"]
+def pinned_stella_commit():
+    if os.environ.get("STELLA_COMMIT"):
+        return os.environ["STELLA_COMMIT"]
+    with open(BUILD_STELLA) as f:
+        return re.search(r"STELLA_COMMIT=\$\{STELLA_COMMIT:-([0-9a-f]+)\}", f.read()).group(1)
+
+
+STELLA_FORKS = os.path.join(CACHE, "stella-forks")
+STELLA_SRC = os.path.join(STELLA_FORKS, pinned_stella_commit()[:12])
+# Touched whenever mdfw run starts the Stella in a folder, for --prune.
+LAST_RUN = ".emumd2600-last-run"
+# build-stella.sh leaves its own SHA-1 here, so a Stella older than this
+# emuMD2600 is spotted.
+STAMP = ".emumd2600-stamp"
+# mdfw run's exit statuses. Stella's own headless ones pass through: 1 it
+# could not start, 3 the ROM could not, 4 no picture, 5 told to quit before
+# the last frame, 6 the emulation stopped. A crash is 128 and the signal.
+TIMED_OUT = 124
 # [wifi]'s lwIP when mdfw.ini does not name one: the Pico SDK's version,
 # downloaded once.
 LWIP_VERSION = "2.2.1"
@@ -418,12 +414,12 @@ def build(proj, verbose=False, jobs=None, clean=False):
                 wants_bluetooth |= "'uni.h'" in r.stderr
     if failed:
         if wants_wifi and not proj.wifi:
-            sys.stderr.write("\nmdfw: that looks like Wi-Fi code: add [wifi] to %s (see EmuMD's\n"
-                             "docs/GUIDE.md, Wi-Fi), or leave the network code out.\n"
+            sys.stderr.write("\nmdfw: that looks like Wi-Fi code: add [wifi] to %s (see\n"
+                             "docs/EMUMD-GUIDE.md, Wi-Fi), or leave the network code out.\n"
                              % os.path.basename(proj.ini))
         if wants_bluetooth and not proj.bluetooth:
             sys.stderr.write("\nmdfw: that looks like Bluepad32 code: add [bluetooth] (and [wifi])\n"
-                             "to %s (see EmuMD's docs/GUIDE.md, Bluetooth controllers), or leave\n"
+                             "to %s (see docs/EMUMD-GUIDE.md, Bluetooth controllers), or leave\n"
                              "the controller code out.\n" % os.path.basename(proj.ini))
         fail("compile failed")
     with open(stamp, "w") as f:
@@ -525,14 +521,8 @@ cflags = -O2
 
 [run]
 ; Defaults for mdfw run.
-; sd = sd              ; folder standing in for the microSD card
-; tos = /path/to/tos.img
-;                      ; (default: EmuTOS 1.4, UK)
-; machine = megaste
-; harddrive =          ; a GEMDOS drive C: (off by default; the
-;                      ; firmware's cartridge boots either way)
-; options =            ; --md-option key=value, one per line
-; hatari_args =
+; tv = pal             ; or ntsc
+; stella_args =
 """
 
 # For a firmware on the SidecarTridge microfirmware template (uuid.txt,
@@ -569,9 +559,7 @@ defines =
 cflags = -O2
 {wifi}
 [run]
-machine = ste
-sd = build/sd          ; the microSD card: a folder (made if need be)
-; options = select=20000 ; press SELECT 20 s in (EmuMD's docs/GUIDE.md)
+tv = pal
 """
 
 WIFI_INI_SECTION = """
@@ -584,7 +572,7 @@ arch = {arch}
 
 BLUETOOTH_INI_SECTION = """
 ; Bluetooth controllers, through Bluepad32: scripted pads in place of the
-; radio (mdfw run -O pads=pads.txt; see EmuMD's docs/GUIDE.md).
+; radio (mdfw run -O pads=pads.txt; see docs/EMUMD-GUIDE.md).
 [bluetooth]
 """
 
@@ -619,7 +607,7 @@ const mdfw_app_t mdfw_app = {
     .init = app_init,
     .poll = app_poll,
     /* Or, for a main loop that never returns: .main = app_main (see
-     * EmuMD's docs/GUIDE.md) */
+     * docs/EMUMD-GUIDE.md) */
 };
 """
 
@@ -662,9 +650,9 @@ def cmd_init(args):
         print("Next: list your sources in mdfw.ini, fill in emu/mdfw_app.c, then: mdfw build")
     root = git_root(d) or d
     if not (ROOT + os.sep).startswith(root + os.sep):
-        print("To pin EmuMD in this project (recommended), from %s:\n"
-              "  git submodule add %s emu/emumd\n"
-              "and then use emu/emumd/tools/mdfw." % (root, REPO_URL))
+        print("To pin emuMD2600 in this project (recommended), from %s:\n"
+              "  git submodule add %s emu/emumd2600\n"
+              "and then use emu/emumd2600/tools/mdfw." % (root, REPO_URL))
     print("For coding agents: mdfw skill install")
 
 
@@ -710,35 +698,20 @@ def cmd_build(args):
     print("%s: %s %s" % (os.path.relpath(out), name, version))
 
 
-def hatari_path(args, proj=None):
-    for p in [args.hatari, os.environ.get("EMUMD_HATARI"),
-              proj.get("run", "hatari") if proj else ""] + DEFAULT_HATARIS:
+def stella_path(args, proj=None):
+    for p in [args.stella, os.environ.get("EMUMD2600_STELLA"),
+              proj.get("run", "stella") if proj else "", os.path.join(STELLA_SRC, "stella")]:
         if p:
             p = proj.path(p) if (proj and not os.path.isabs(p)) else p
             if os.path.exists(p):
                 return p
-    fail("this EmuMD's Hatari is not built (%s); build it with: mdfw hatari" % HATARI_SRC)
+    fail("this emuMD2600's Stella is not built (%s); build it with: mdfw stella" % STELLA_SRC)
 
 
-def hatari_inputs_hash():
-    h = hashlib.sha1()
-    for rel in HATARI_INPUTS:
-        with open(os.path.join(ROOT, rel), "rb") as f:
-            h.update(f.read())
-    return h.hexdigest()
-
-
-def hatari_src(hatari):
-    """The folder build-hatari.sh built this Hatari in (build/src/hatari)."""
-    if os.path.basename(os.path.dirname(hatari)) == "MacOS":  # in an app bundle
-        hatari = os.path.dirname(os.path.dirname(os.path.dirname(hatari)))
-    return os.path.dirname(os.path.dirname(os.path.dirname(hatari)))
-
-
-def note_run(hatari):
-    """Mark a Hatari in the cache as used now, so --prune keeps it."""
-    src = hatari_src(hatari)
-    if os.path.dirname(os.path.realpath(src)) == os.path.realpath(HATARI_FORKS):
+def note_run(stella):
+    """Mark a Stella in the cache as used now, so --prune keeps it."""
+    src = os.path.dirname(os.path.realpath(stella))
+    if os.path.dirname(src) == os.path.realpath(STELLA_FORKS):
         try:
             with open(os.path.join(src, LAST_RUN), "w"):
                 pass
@@ -746,148 +719,51 @@ def note_run(hatari):
             pass
 
 
-def warn_if_stale(hatari):
-    """Say so if this Hatari was built from another version of EmuMD."""
-    stamp = os.path.join(hatari_src(hatari), ".emumd-stamp")
+def warn_if_stale(stella):
+    """Say so if this Stella was built by another version of emuMD2600."""
+    stamp = os.path.join(os.path.dirname(stella), STAMP)
     if not os.path.exists(stamp):
         return
-    with open(stamp) as f:
-        if f.read().strip() != hatari_inputs_hash():
-            sys.stderr.write("mdfw: this Hatari was built from a different version of EmuMD; "
-                             "rebuild it with: mdfw hatari\n")
-
-
-def last_avi_frame(avi, png):
-    """Hatari records PNG frames ('00dc' chunks): keep the last one."""
-    try:
-        with open(avi, "rb") as f:
-            data = f.read()
-    except OSError:  # Hatari stopped before its first frame
-        return False
-    last = None
-    i = data.find(b"00dc")
-    while i >= 0:
-        size = int.from_bytes(data[i + 4:i + 8], "little")
-        body = data[i + 8:i + 8 + size]
-        if body[:8] == b"\x89PNG\r\n\x1a\n":
-            last = body
-        i = data.find(b"00dc", i + 8)
-    if not last:
-        return False
-    with open(png, "wb") as f:
-        f.write(last)
-    return True
+    with open(stamp) as f, open(BUILD_STELLA, "rb") as script:
+        if f.read().strip() != hashlib.sha1(script.read()).hexdigest():
+            sys.stderr.write("mdfw: this Stella was built by a different version of "
+                             "emuMD2600; rebuild it with: mdfw stella\n")
 
 
 def cmd_run(args):
-    proj = None
-    if args.firmware:
-        firmware = os.path.abspath(args.firmware)
-        if os.path.exists("mdfw.ini") and not args.file:
-            proj = Project("mdfw.ini")
-    else:
-        proj = project_from(args)
-        firmware = build(proj, args.verbose, None, False)
-    if args.file and not proj:
-        proj = Project(args.file)
+    proj = Project(args.file or "mdfw.ini") if args.file or os.path.exists("mdfw.ini") else None
+    rom = os.path.abspath(args.rom)
+    if rom.endswith(".mdfw"):
+        fail("this version runs plain ROM files only, not a .mdfw yet")
+    tv = args.tv or (proj.get("run", "tv") if proj else "")
+    if tv not in ("pal", "ntsc"):
+        fail("which TV? Say --tv pal or --tv ntsc")
+    if (args.frames or args.screenshot) and not args.headless:
+        fail("--frames and --screenshot need --headless")
 
-    def setting(opt, key):
-        if opt is not None:
-            return opt
-        return proj.get("run", key) if proj else ""
-
-    def as_path(p):
-        return proj.path(p) if proj and not os.path.isabs(p) else os.path.abspath(p)
-
-    hatari = hatari_path(args, proj)
-    warn_if_stale(hatari)
-    note_run(hatari)
-    cmd = [hatari]
-    env = dict(os.environ)
-    tos = setting(args.tos, "tos")
-    if tos:
-        cmd += ["--tos", as_path(tos)]
-    elif os.path.exists(DEFAULT_TOS):
-        cmd += ["--tos", DEFAULT_TOS]
-    machine = setting(args.machine, "machine")
-    if machine:
-        cmd += ["--machine", machine]
-    hd = setting(args.harddrive, "harddrive")
-    if hd:
-        os.makedirs(as_path(hd), exist_ok=True)  # as sd: Hatari needs it there
-        cmd += ["--harddrive", as_path(hd)]
-    else:
-        cmd += ["--harddrive", "none"]  # not one from the user's settings
-    sd = setting(args.sd, "sd")
-    if sd:
-        os.makedirs(as_path(sd), exist_ok=True)
-        cmd += ["--md-sd", as_path(sd)]
-    options = list(proj.lines("run", "options")) if proj else []
-    options += args.option or []
-    for o in options:
-        cmd += ["--md-option", o]
-    if args.md_verbose:
-        cmd += ["--md-verbose", "on"]
-
-    hatari_args = shlex.split(proj.get("run", "hatari_args")) if proj else []
-    hatari_args += args.hatari_args
-    # A hard disk image to boot from. Hatari's fast boot and its extended
-    # VDI mode both mark the ST's memory as already tested, so EmuTOS
-    # takes the start for a warm reset and boots from A: again: the disk's
-    # AUTO folder (a FreeMiNT, say) never runs. Hatari takes an option's
-    # last value, so -- --vdi off wins over mdfw.ini.
-    disk = any(a in ("--acsi", "--scsi", "--ide-master", "--ide-slave")
-               for a in hatari_args)
-    if disk:
-        vdi = [hatari_args[i + 1] for i, a in enumerate(hatari_args[:-1])
-               if a == "--vdi"]
-        if vdi and vdi[-1].lower() in ("y", "yes", "on", "true", "1"):
-            print("mdfw: with --vdi on, EmuTOS boots from A:, not the hard "
-                  "disk image; add -- --vdi off", file=sys.stderr)
-    frames = args.frames or (500 if args.headless else 0)
+    stella = stella_path(args, proj)
+    warn_if_stale(stella)
+    note_run(stella)
+    cmd = [stella, "-format", tv.upper()]
     tmp = None
-    if args.headless:
-        env["SDL_VIDEODRIVER"] = "dummy"
-        env["SDL_AUDIODRIVER"] = "dummy"
-        if not args.record:  # a recording keeps it, though nothing plays
-            cmd += ["--sound", "off"]
-        if not disk:
-            cmd += ["--fast-boot", "on"]
-        cmd += ["--fast-forward", "on"]
-    if frames:
-        cmd += ["--run-vbls", str(frames)]
-    if (args.screenshot and not args.record) or args.no_user_config:
+    if args.headless or args.no_user_config:
+        # Stella's settings in an empty folder: yours would change the picture.
         tmp = tempfile.mkdtemp(prefix="mdfw-run-")
-    avi = os.path.abspath(args.record) if args.record else (
-        os.path.join(tmp, "screen.avi") if args.screenshot else None)
-    if avi:
-        # A screenshot is the last frame of a recording. Compress frames
-        # lightly: at Hatari's default level, a busy picture slows a run
-        # tenfold.
-        cmd += ["--avirecord", "--avi-vcodec", "png", "--png-level", "1",
-                "--avi-file", avi]
-    if args.record:
-        # Every frame, without the status bar, at the ST's rate (else the
-        # 60 Hz it starts at, before TOS sets 50); -- --avi-fps N overrides.
-        mono = ["--monitor", "mono"] in [hatari_args[i:i + 2]
-                                         for i in range(len(hatari_args))]
-        cmd += ["--frameskips", "0", "--crop", "on",
-                "--avi-fps", "71" if mono else "50"]
-    if args.no_user_config:
-        env["HOME"] = tmp  # Hatari's own config lives under $HOME
-
-    cmd += hatari_args
-    cmd += ["--md-firmware", firmware]
+        cmd += ["-basedir", tmp]
+    if args.headless:
+        cmd += ["-headless", "1", "-frames", str(args.frames or 500)]
+    if args.screenshot:
+        if os.path.exists(args.screenshot):
+            os.remove(args.screenshot)  # so that one left there is this run's
+        cmd += ["-screenshot", os.path.abspath(args.screenshot)]
+    cmd += (shlex.split(proj.get("run", "stella_args")) if proj else []) + args.stella_args
+    cmd += [rom]
     print(" ".join(shlex.quote(c) for c in cmd), flush=True)
-
-    if not (frames or args.screenshot or args.log or tmp):
-        os.execve(cmd[0], cmd, env)
 
     # Run it to the end (or the time limit), keeping what it says.
     log = open(args.log, "w", buffering=1) if args.log else None  # line by line
-    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE,
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, errors="replace")
-    import threading
     timed_out = threading.Event()
 
     def time_out():
@@ -897,35 +773,27 @@ def cmd_run(args):
     timer = threading.Timer(args.timeout, time_out) if args.timeout else None
     if timer:
         timer.start()
-    for line in proc.stdout:
-        sys.stdout.write(line)
-        if log:
-            log.write(line)
-    rc = proc.wait()
+    try:
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            if log:
+                log.write(line)
+        rc = proc.wait()
+    except KeyboardInterrupt:  # Stella has it too, and ends by itself
+        rc = proc.wait()
     if timer:
         timer.cancel()
     if log:
         log.close()
-    if args.screenshot:
-        if last_avi_frame(avi, args.screenshot):
-            print("screenshot: %s" % args.screenshot)
-        else:
-            sys.stderr.write("mdfw: no frame recorded for the screenshot\n")
-            rc = rc or 1
-    if args.record and os.path.exists(avi):
-        if rc < 0:  # Hatari had no chance to finish the file
-            sys.stderr.write("mdfw: Hatari was stopped, so %s is unfinished\n"
-                             % args.record)
-        else:
-            print("recording: %s" % args.record)
     if tmp:
         shutil.rmtree(tmp, ignore_errors=True)
-    if rc < 0 and not timed_out.is_set():
-        # Killed by a signal: a crash (the firmware's own, often), or the
-        # abort() of a failed assertion or panic.
-        sys.stderr.write("mdfw: Hatari was stopped by signal %d\n" % -rc)
+    if timed_out.is_set():
+        sys.stderr.write("mdfw: stopped after %g seconds\n" % args.timeout)
+        sys.exit(TIMED_OUT)
+    if rc < 0:
+        sys.stderr.write("mdfw: Stella was stopped by signal %d\n" % -rc)
         sys.exit(128 - rc)
-    sys.exit(rc if rc and rc > 0 else 0)
+    sys.exit(rc)
 
 
 def cmd_info(args):
@@ -1012,30 +880,27 @@ def folder_size(path):
 
 
 def last_used(src):
-    """When mdfw last built or ran the Hatari in src (seconds since epoch)."""
+    """When mdfw last built or ran the Stella in src (seconds since epoch)."""
     times = [os.path.getmtime(src)]
-    for name in (LAST_RUN, ".emumd-stamp"):
+    for name in (LAST_RUN, STAMP):
         if os.path.exists(os.path.join(src, name)):
             times.append(os.path.getmtime(os.path.join(src, name)))
     return max(times)
 
 
-def cached_hataris():
-    """(folder, note) for each Hatari in the cache, this EmuMD's first."""
+def cached_stellas():
+    """(folder, note) for each Stella in the cache, this emuMD2600's first."""
     found = []
-    if os.path.isdir(HATARI_FORKS):
-        for name in sorted(os.listdir(HATARI_FORKS)):
-            src = os.path.join(HATARI_FORKS, name)
+    if os.path.isdir(STELLA_FORKS):
+        for name in sorted(os.listdir(STELLA_FORKS)):
+            src = os.path.join(STELLA_FORKS, name)
             if os.path.isdir(src):
-                found.append((src, "this EmuMD's" if src == HATARI_SRC else ""))
+                found.append((src, "this emuMD2600's" if src == STELLA_SRC else ""))
     found.sort(key=lambda f: f[1] == "")
-    for name, note in OLDER_HATARIS.items():
-        if os.path.isdir(os.path.join(CACHE, name)):
-            found.append((os.path.join(CACHE, name), note))
     return found
 
 
-def hatari_commit_of(src):
+def stella_commit_of(src):
     if not os.path.isdir(os.path.join(src, ".git")):  # not fetched yet
         return "?"
     r = subprocess.run(["git", "-C", src, "rev-parse", "--short=12", "HEAD"],
@@ -1043,18 +908,18 @@ def hatari_commit_of(src):
     return r.stdout.strip() if r.returncode == 0 else "?"
 
 
-def cmd_hatari_list():
+def cmd_stella_list():
     home = os.path.expanduser("~")
     now = time.time()
     rows = []
-    for src, note in cached_hataris():
+    for src, note in cached_stellas():
         days = int((now - last_used(src)) // 86400)
         used = "today" if days == 0 else "1 day ago" if days == 1 else "%d days ago" % days
         shown = "~" + src[len(home):] if src.startswith(home + os.sep) else src
-        rows.append((shown, hatari_commit_of(src), "%d MB" % (folder_size(src) // 2**20),
+        rows.append((shown, stella_commit_of(src), "%d MB" % (folder_size(src) // 2**20),
                      "used " + used, note))
     if not rows:
-        print("no Hatari built in %s" % CACHE)
+        print("no Stella built in %s" % CACHE)
         return
     widths = [max(len(r[i]) for r in rows) for i in range(4)]
     for r in rows:
@@ -1062,29 +927,27 @@ def cmd_hatari_list():
                ("  (%s)" % r[4] if r[4] else "")).rstrip())
 
 
-def cmd_hatari_prune(days):
-    """Delete hatari-forks folders not built or run for days, but this EmuMD's."""
+def cmd_stella_prune(days):
+    """Delete stella-forks folders not built or run for days, but this emuMD2600's."""
     cutoff = time.time() - days * 86400
     freed = 0
-    for src, note in cached_hataris():
-        if note or os.path.dirname(src) != HATARI_FORKS or last_used(src) >= cutoff:
+    for src, note in cached_stellas():
+        if note or last_used(src) >= cutoff:
             continue
-        size, commit = folder_size(src), hatari_commit_of(src)
+        size, commit = folder_size(src), stella_commit_of(src)
         shutil.rmtree(src)
         freed += size
         print("removed %s (%s, %d MB)" % (src, commit, size // 2**20))
-    print("freed %d MB; kept this EmuMD's Hatari, those used in the last %d days, "
-          "and older EmuMDs' (delete those by hand once no project uses one)"
+    print("freed %d MB; kept this emuMD2600's Stella and those used in the last %d days"
           % (freed // 2**20, days))
 
 
-def cmd_hatari(args):
+def cmd_stella(args):
     if args.list:
-        return cmd_hatari_list()
+        return cmd_stella_list()
     if args.prune is not None:
-        return cmd_hatari_prune(args.prune)
-    script = os.path.join(ROOT, "hatari", "build-hatari.sh")
-    cmd = [script] + ([os.path.abspath(args.src)] if args.src else [])
+        return cmd_stella_prune(args.prune)
+    cmd = [BUILD_STELLA] + ([os.path.abspath(args.src)] if args.src else [])
     r = subprocess.run(cmd)
     sys.exit(r.returncode)
 
@@ -1107,33 +970,25 @@ def main():
     p.add_argument("--clean", action="store_true", help="rebuild everything")
     p.set_defaults(func=cmd_build)
 
-    p = sub.add_parser("run", help="run a .mdfw in Hatari")
-    p.add_argument("firmware", nargs="?", help=".mdfw file (default: build mdfw.ini's)")
-    p.add_argument("-f", "--file", help="the project file (default: ./mdfw.ini)")
-    p.add_argument("--sd", help="folder standing in for the microSD card")
-    p.add_argument("--tos", help="TOS image (default: the EmuTOS that "
-                   "mdfw hatari downloaded)")
-    p.add_argument("--machine", help="st, ste, megaste, ...")
-    p.add_argument("--harddrive", help="GEMDOS drive C: folder (default: none)")
-    p.add_argument("-O", "--option", action="append", metavar="KEY=VALUE",
-                   help="pass --md-option KEY=VALUE (repeatable)")
-    p.add_argument("-V", "--md-verbose", action="store_true",
-                   help="show the firmware's debug output")
-    p.add_argument("--hatari", help="the Hatari to use")
+    p = sub.add_parser("run", help="run a plain ROM file in Stella")
+    p.add_argument("rom", help="ROM file")
+    p.add_argument("-f", "--file", help="the project file (default: ./mdfw.ini, if any)")
+    p.add_argument("--tv", choices=["pal", "ntsc"], help="the console's TV standard")
+    p.add_argument("--stella", help="the Stella to use")
     p.add_argument("--headless", action="store_true",
                    help="no window or sound, as fast as possible (500 frames unless --frames)")
-    p.add_argument("--frames", type=int, metavar="N", help="quit after N frames (VBLs)")
-    p.add_argument("--screenshot", metavar="PNG", help="save the last frame as a PNG")
-    p.add_argument("--record", metavar="AVI",
-                   help="record video and sound (at 50 Hz; -- --avi-fps N for others)")
-    p.add_argument("--log", metavar="FILE", help="also save Hatari's output to FILE")
+    p.add_argument("--frames", type=int, metavar="N", help="with --headless: quit after N frames")
+    p.add_argument("--screenshot", metavar="PNG",
+                   help="with --headless: save the last frame as a PNG")
+    p.add_argument("--log", metavar="FILE", help="also save Stella's output to FILE")
     p.add_argument("--timeout", type=float, metavar="SECONDS",
-                   help="stop Hatari after this long, whatever happens")
+                   help="stop Stella after this long, whatever happens")
     p.add_argument("--no-user-config", action="store_true",
-                   help="ignore your own Hatari settings")
-    p.add_argument("-v", "--verbose", action="store_true", help="show build commands")
+                   help="ignore your own Stella settings (--headless always does)")
     p.set_defaults(func=cmd_run)
-    p.epilog = "Anything after -- goes to Hatari as it is."
+    p.epilog = ("Anything after -- goes to Stella as it is. Exit status: 0 done, 3 the ROM "
+                "could not start, 4 no picture, 5 told to quit before the last frame, "
+                "6 the emulation stopped, 124 --timeout, 128+N stopped by signal N.")
 
     p = sub.add_parser("info", help="say what a .mdfw is")
     p.add_argument("firmware")
@@ -1155,14 +1010,14 @@ def main():
     p.add_argument("--force", action="store_true", help="replace an existing copy")
     p.set_defaults(func=cmd_skill)
 
-    p = sub.add_parser("hatari", help="build the Hatari that loads .mdfw files")
-    p.add_argument("--src", help="Hatari source folder (default: %s)" % HATARI_SRC)
+    p = sub.add_parser("stella", help="build emuMD2600's Stella")
+    p.add_argument("--src", help="Stella source folder (default: %s)" % STELLA_SRC)
     p.add_argument("--list", action="store_true",
-                   help="list the Hataris built in %s, with their size and last use" % CACHE)
+                   help="list the Stellas built in %s, with their size and last use" % CACHE)
     p.add_argument("--prune", type=int, nargs="?", const=30, metavar="DAYS",
                    help="delete those no mdfw has built or run for DAYS days (default 30), "
-                        "except this EmuMD's")
-    p.set_defaults(func=cmd_hatari)
+                        "except this emuMD2600's")
+    p.set_defaults(func=cmd_stella)
 
     argv = sys.argv[1:]
     extra = []
@@ -1173,7 +1028,7 @@ def main():
     if not getattr(args, "func", None):
         ap.print_help()
         sys.exit(1)
-    args.hatari_args = extra
+    args.stella_args = extra
     args.func(args)
 
 
