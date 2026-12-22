@@ -53,6 +53,9 @@ These rules win over "Working style" below where the two differ.
 - `runtime/banks.c` stands in for a firmware's `banks_start()`, whose own copy gives way because
   `tools/mdfw` includes `runtime/modelled.h` first in each of its sources. `tests/banks_test.c`,
   built with and without the drive mask, has a check for each rule.
+- `runtime/handover.c` stands in for a firmware's `handover_waitTrigger()`, if `tools/mdfw` finds it
+  and its address in the text of `handover.h`. `tests/handover_test.c` has its checks, and
+  `tests/handover/` a copy that must give way.
 - `runtime/channel.c` calls a firmware's own `channel_captureStay()` once a stay, on core 1, with
   the pins and the cycle counter that it reads scripted. `tests/channel_test.c` has its checks.
 - `--record` is the fork's (`src/common/AviRecorder.cxx`); `tests/record_test.py` reads its AVI back.
@@ -60,7 +63,7 @@ These rules win over "Working style" below where the two differ.
   `tests/parts_test.py`. `runtime/template/sdcard.c` stands in for a firmware's own `sdcard.c`.
 - `tests/cart/` is a firmware with banks, a command channel and an input window, for
   `tests/cart_test.py`. Its headers are those of `tests/banks/`, which say what the runtime models.
-- `tests/md2600-template/` runs that repository's firmware at a commit.
+- `tests/md2600-template/` runs that repository's own checks, at a commit, on this working tree.
 - `tests/local/` is gitignored: tests of firmwares that are not public. Nothing committed names
   them. `make check` runs what is there.
 - The code comes from EmuMD, for the Atari ST. Keep Neil Rackett's notices.

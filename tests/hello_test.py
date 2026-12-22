@@ -91,11 +91,36 @@ def check_fails(tmp):
     assert j["variables"]["s_restarted"] == 1, j["variables"]
 
 
-def check_board_pins(tmp):
-    """A board's header says which pins its radio has: mdfw adds none."""
+def load_mdfw():
     loader = importlib.machinery.SourceFileLoader("mdfw", MDFW)
     mdfw = importlib.util.module_from_spec(importlib.util.spec_from_loader("mdfw", loader))
     loader.exec_module(mdfw)
+    return mdfw
+
+
+def check_handover_header(tmp):
+    """The runtime's wait is for a firmware whose handover.h has that function
+    and its address; another file of that name is left alone."""
+    mdfw = load_mdfw()
+    wait, addr = "bool handover_waitTrigger(uint32_t waitUs);\n", "#define HANDOVER_TRIGGER_ADDR "
+    for text, found in ((addr + "0xFF0U\n" + wait, "0xFF0"), (addr + "(4080)  // A0-A11\n" + wait, "4080"),
+                        (addr + "0xFF0U\n", None), (wait, None), ("class Handover {};\n", None),
+                        (addr + "0xFF0U\n" + wait.replace("uint32_t waitUs", "void"), None),
+                        (addr + "0xFF0U\nstatic inline " + wait.replace(";", " { return true; }"), None),
+                        (addr + "(PAGE + 0xF0)\n" + wait, None)):
+        with open(os.path.join(tmp, "handover.h"), "w") as f:
+            f.write(text)
+        for name, line in (("h.c", ""), ("h.ini", "[sources]\nfiles = h.c\n[compile]\ninclude = .\n")):
+            with open(os.path.join(tmp, name), "w") as f:
+                f.write(line)
+        flags = [f for f in mdfw.compile_flags(mdfw.Project(os.path.join(tmp, "h.ini")))
+                 if "HANDOVER" in f]
+        assert flags == (["-DMDFW_HANDOVER_TRIGGER=" + found] if found else []), (text, flags)
+
+
+def check_board_pins(tmp):
+    """A board's header says which pins its radio has: mdfw adds none."""
+    mdfw = load_mdfw()
     for name, text in (("board.h", ""), ("a.c", ""), ("mdfw.ini", (
             "[sources]\nfiles = a.c\n[compile]\nboard = board.h\n[wifi]\n"))):
         with open(os.path.join(tmp, name), "w") as f:
@@ -115,6 +140,7 @@ CHECKS = [
     ("the same at every cycle", check_every_cycle),
     ("the build that must fail", check_fails),
     ("a board's own pins", check_board_pins),
+    ("which handover.h has the wait", check_handover_header),
 ]
 
 

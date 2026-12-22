@@ -185,6 +185,23 @@ def compiler(cxx=False):
     return shlex.split(os.environ.get("CC", "cc"))
 
 
+def handover_trigger(proj):
+    """The address that ends a firmware's handover_waitTrigger(), from its
+    handover.h, or None. Read as text: a header of that name may be anything,
+    so the runtime does not include it."""
+    for inc in proj.includes:
+        path = os.path.join(inc, "handover.h")
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            addr = re.search(r"^[ \t]*#[ \t]*define[ \t]+HANDOVER_TRIGGER_ADDR[ \t]+"
+                             r"\(?(0[xX][0-9a-fA-F]+|\d+)[uUlL]*\)?[ \t]*(?://.*|/\*.*)?$", text, re.M)
+            wait = re.search(r"^[ \t]*(?:extern[ \t]+)?bool[ \t]+handover_waitTrigger"
+                             r"\s*\(\s*uint32_t(?:\s+\w+)?\s*\)\s*;", text, re.M)
+            return addr.group(1) if addr and wait else None
+    return None
+
+
 def compile_flags(proj):
     """Flags for both languages; std_flags() adds the language standard."""
     # -fshort-enums: enums take the RP2350's sizes (arm-none-eabi's), so the
@@ -221,6 +238,9 @@ def compile_flags(proj):
         flags.append('-DMDFW_VERSION="%s"' % proj.version.replace('"', '\\"'))
     if proj.uuid:
         flags.append('-DMDFW_UUID="%s"' % proj.uuid)
+    trigger = handover_trigger(proj)
+    if trigger:
+        flags.append("-DMDFW_HANDOVER_TRIGGER=" + trigger)
     # As the Pico SDK's host platform has them: built with the SDK, not
     # for the RP2350 itself.
     flags += ["-DEMUMD=1", "-DPICO_BUILD=1", "-DPICO_ON_DEVICE=0"]
