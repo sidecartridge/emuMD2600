@@ -149,7 +149,8 @@ def check_quit(tmp):
 
 def check_window(tmp):
     """The loop that has a window, here on SDL's screen that is not there."""
-    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
+               SDL_RENDER_DRIVER="software")
     avi, said = stop(tmp, "window", signal.SIGINT, "--no-user-config", env=env)
     us, rate, pictures, sounds = film(avi)
     assert len(pictures) > 10, said
