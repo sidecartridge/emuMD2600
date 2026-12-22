@@ -1,0 +1,10 @@
+# Assembles the 2600 program with DASM. hello_rom.h is committed, so this is
+# needed only after changing it: make DASM="vcs2600 dasm" uses the Atari 2600
+# toolkit's container.
+DASM ?= dasm
+
+hello_rom.h: hello.asm header.py
+	$(DASM) hello.asm -f3 -DNTSC=0 -opal.bin
+	$(DASM) hello.asm -f3 -DNTSC=1 -ontsc.bin
+	python3 header.py rom_pal=pal.bin rom_ntsc=ntsc.bin > $@
+	rm -f pal.bin ntsc.bin

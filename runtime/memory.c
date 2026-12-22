@@ -3,14 +3,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: memory.c
- * Description: The RP2040's 2 MB of flash (mdfw_flash) and the RAM that
+ * Description: The board's 16 MB of flash (mdfw_flash) and the RAM that
  *              the cartridge is served from (mdfw_rom_in_ram: ROM4, then
- *              ROM3), laid out in assembly so that the SidecarTridge
- *              template's linker-script symbols (memmap_rp.ld) are real
- *              symbols at their real offsets: __rom_in_ram_start__ is
- *              ROM4, _config_flash_start is 0x1E0000 into the flash, and
- *              so on, so `&_config_flash_start - XIP_BASE` works as on the
- *              device. Zero-filled, so they take no room in the .mdfw.
+ *              ROM3), laid out in assembly so that the linker-script
+ *              symbols of Booster and its apps are real symbols at their
+ *              real offsets: _config_flash_start is 0xC00000 into the
+ *              flash, and so on, so `&_config_flash_start - XIP_BASE`
+ *              works as on the device. Zero-filled, so they take no room in the .mdfw.
  */
 
 #define STR2(x) #x
@@ -33,16 +32,14 @@ __asm__(SECTION
         ".p2align 12\n"
         LABEL(mdfw_flash)
         LABEL(__flash_binary_start)
-        ".space 0x100000\n"
-        LABEL(_rom_temp_start)          /* 0x100000: a ROM image, loaded */
-        ".space 0x20000\n"
-        LABEL(_booster_app_flash_start) /* 0x120000 */
-        ".space 0xC0000\n"
-        LABEL(_config_flash_start)      /* 0x1E0000: the apps' settings */
-        ".space 0x1E000\n"
-        LABEL(_global_lookup_flash_start) /* 0x1FE000: app -> settings sector */
-        ".space 0x1000\n"
-        LABEL(_global_config_flash_start) /* 0x1FF000: the global settings */
+        ".space 0x800000\n"
+        LABEL(_booster_app_flash_start) /* 0x800000 */
+        ".space 0x400000\n"
+        LABEL(_config_flash_start)      /* 0xC00000: the apps' settings */
+        ".space 0x3F5000\n"
+        LABEL(_global_lookup_flash_start) /* 0xFF5000: app -> settings sector */
+        ".space 0xA000\n"
+        LABEL(_global_config_flash_start) /* 0xFFF000: the global settings */
         ".space 0x1000\n");
 
 /* The 128 KB the cartridge is served from: ROM4 ($FA0000), then ROM3. */

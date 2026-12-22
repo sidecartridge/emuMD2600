@@ -1,6 +1,6 @@
 /* Copyright (C) 2026 Neil Rackett
  * SPDX-License-Identifier: GPL-3.0-or-later */
-/* Host stand-in for hardware/flash.h: the flash is mdfw_flash (2 MB),
+/* Host stand-in for hardware/flash.h: the flash is mdfw_flash (16 MB),
  * mapped at XIP_BASE. Erase and program insist on the real alignment. */
 #ifndef MDFW_SHIM_HARDWARE_FLASH_H
 #define MDFW_SHIM_HARDWARE_FLASH_H

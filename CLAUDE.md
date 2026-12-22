@@ -46,8 +46,10 @@ These rules win over "Working style" below where the two differ.
 - `runtime/turns.h` has the rules by which the 6507 and the firmware's cores take turns. Runtime code
   that waits does it through `mdfw_wait()` or `mdfw_idle()`: never a lock, a sleep or the computer's
   clock. `tests/turns_test.c` has a check for each rule.
-- `tests/private-firmware/` runs that repository's firmware at a tag. Keep it apart from the rest: it
-  may not become public.
+- `runtime/pins.c`, `flash.c` and `ram.c` stand in for the 2600 board's own parts, and
+  `tests/board_test.c` has a check for each. What outlives a reboot is marked `MDFW_KEEP`.
+- `tests/private-firmware/` and `tests/md2600-template/` run those repositories' firmware at a commit.
+  Keep them apart from the rest: they may not become public.
 - The code comes from EmuMD and still has parts for the Atari ST. Keep Neil Rackett's notices.
 
 ## Backlog

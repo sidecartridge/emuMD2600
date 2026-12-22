@@ -9,6 +9,7 @@
  *              count kept in flash. A mark on the bus makes it reboot
  *              through the watchdog.
  */
+#include <stdarg.h>
 #include <string.h>
 
 #include "hardware/flash.h"
@@ -34,10 +35,19 @@ static struct {
   unsigned caused;          /* watchdog_caused_reboot() */
 } s_found;
 
+static unsigned __uninitialized_ram(s_kept)[2]; /* word 0 counts the reboots */
+
 static repeating_timer_t s_timer;
 static bool on_timer(repeating_timer_t *rt) {
   (void)rt;
   panic("in a timer");
+}
+
+static void debug(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vprintf(fmt, ap);
+  va_end(ap);
 }
 
 static void app_main(void) {
@@ -45,6 +55,15 @@ static void app_main(void) {
     if (!watchdog_caused_reboot()) watchdog_reboot(0, 0, 0);
     add_repeating_timer_us(100, on_timer, NULL, &s_timer);
     for (;;) sleep_ms(1);
+  }
+  if (mdfw_option_int("print", 0)) {
+    printf("one %d\n", 1);
+    printf("two\n");
+    puts("three");
+    putchar('4');
+    putchar('\n');
+    debug("five %d\n", 5);
+    printf("six"); /* no end of line */
   }
   s_runs++;
   s_found.data = s_data;
@@ -57,6 +76,7 @@ static void app_main(void) {
   flash_range_program(FLASH_AT, page, sizeof(page));
   s_found.flash = page[0];
   s_found.caused = watchdog_caused_reboot();
+  if (s_found.caused) s_kept[0]++;
   romemul_start(s_rom);
   const int mark = romemul_watchStart(REBOOT_MARK);
   for (;;) {

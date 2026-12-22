@@ -169,19 +169,12 @@ bad:
 /* Whether the schedule holds SELECT down now; its GPIO reads the same, for
  * firmware that reads the pin itself. */
 bool select_detectPush() {
-  const uint64_t now_ms = mdfw_time_us() / 1000u;
+  const uint64_t now_ms = mdfw_powered_us() / 1000u; /* a reboot does not change it */
   bool down = false;
   for (unsigned i = 0; i < s_press_count && !down; i++) {
     down = now_ms >= s_presses[i].at_ms &&
            now_ms - s_presses[i].at_ms < s_presses[i].hold_ms;
   }
-#ifdef SELECT_GPIO
-  if (down) {
-    __atomic_fetch_or(&mdfw_gpio_inputs, 1u << SELECT_GPIO, __ATOMIC_RELAXED);
-  } else {
-    __atomic_fetch_and(&mdfw_gpio_inputs, ~(1u << SELECT_GPIO), __ATOMIC_RELAXED);
-  }
-#endif
   return down;
 }
 

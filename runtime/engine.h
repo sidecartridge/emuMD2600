@@ -21,4 +21,9 @@ void mdfw_engine_cycle(uint16_t addr);
 /* What the board drives at the end of the cycle on the port. */
 emumd2600_answer_t mdfw_engine_answer(void);
 
+/* What the port's pins have (pins.c). */
+uint16_t mdfw_engine_addr(void);
+uint8_t mdfw_engine_data(void);
+void mdfw_engine_set_data(uint8_t data);
+
 #endif

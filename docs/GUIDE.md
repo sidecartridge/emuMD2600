@@ -77,6 +77,15 @@ bus cycle of the 6507, through `include/emumd2600_plugin.h`. `mdfw build` makes
 it from the firmware's C and a `mdfw.ini`, which `mdfw init` starts with every
 key explained. So far it runs firmwares that serve 4 KB.
 
+`examples/hello` is a whole one: a firmware with its `main()`, and the 2600
+program it serves.
+
+```sh
+tools/mdfw build -f examples/hello/mdfw.ini
+tools/mdfw run --tv pal --headless --frames 300 -O select=1000,2000 -O up=3000 \
+    --screenshot last.png --report last.json examples/hello/build/hello.mdfw
+```
+
 | Option | |
 | --- | --- |
 | `-O KEY=VALUE` | an option of the `.mdfw`'s own; repeat it for more |
@@ -88,6 +97,8 @@ These options are the runtime's:
 | `-O` | |
 | --- | --- |
 | `flash=FILE` | what the flash holds at power-on; `flash_save=1` also saves it there |
+| `settings=0` | do not make Booster's settings |
+| `select=MS[+HOLD],...` | press SELECT at MS milliseconds from power-on, for HOLD (200); the same for `up=` and `down=`. `select=0+1000` holds it from power-on |
 | `contention=count` | count the writes to an address the board drives (`mdfw.contentions`), instead of ending the run at the first |
 | `every_cycle=1` | wake a core that waits at every cycle, for a test: slow. The 6507 sees the same if the firmware's loops use the bus, a watcher, a FIFO, a lock or `time_reached()` |
 
@@ -112,7 +123,29 @@ time. `runtime/turns.h` has the rules.
   run ends after 10 seconds.
 - The bus engine is a model of `romemul.h`'s functions (`runtime/engine.c`).
   A loop that reads the pins through `sio_hw` is not run: its core stops there,
-  and the log says so.
+  and the log says so. The wait for a hand-over is one of those.
+
+### The board
+
+| Part | Here |
+| --- | --- |
+| Flash | 16 MB at `XIP_BASE`, blank unless `flash=` says otherwise. The chip's address `0x10000000` is not there on a computer: read through `XIP_BASE` |
+| Booster's settings | made if the flash has none: `BOOT_FEATURE` is `mdfw.ini`'s `uuid`, `TV_STANDARD` is `--tv`'s |
+| A jump to Booster | the run ends with status 10. In a build for a computer the app calls `poweronHostJump(stackTop, resetHandler)`, which the runtime has |
+| Pins | all 48, low unless driven, pulled up or pressed. The port's have what is on the bus |
+| Buttons | SELECT, UP and DOWN, by reads and by the interrupts of their edges |
+| LEDs | each change of EMUL and VOL is in the log with its time; the report has `mdfw.emul_led` and `mdfw.emul_led_changes`, and the same for `vol` |
+| `printf` | goes to the log |
+
+**A power-on** gives the firmware fresh variables, zeros in the watchdog's
+scratch registers and noise in `__uninitialized_ram`. The board runs alone until
+it serves, for up to 2 seconds, and then the 6507 starts.
+
+**`watchdog_reboot()`** keeps `__uninitialized_ram` and the scratch registers
+(but 4, which the SDK clears), and the 6507 runs on. The board drives nothing for 8 ms, the longest measured on
+the console, so a program that is still reading the cartridge runs wild, as it
+would there. The example leaves the cartridge first, and
+`examples/hello/mdfw-fails.ini` builds one that comes back too soon.
 
 ### The report
 
@@ -139,4 +172,5 @@ make check-linux   # the same from a clean clone in a Linux container (Docker)
 
 The pictures in `tests/rom` are compared by pixels, because each system's zlib
 packs a PNG its own way. After changing `tests/rom/bars.asm`,
-`tests/run_test.py --store` stores them again: look at them before committing.
+`tests/run_test.py --store` stores them again, and `tests/hello_test.py --store`
+the example's: look at them before committing.
