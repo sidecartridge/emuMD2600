@@ -115,10 +115,12 @@ build/handover_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h
 		include/*.h tests/console.h tests/handover_test.c tests/handover/* \
 		examples/hello/firmware/romemul.h
 	@mkdir -p build
-	$(CC) $(TEST_CFLAGS) -Itests/handover -Iexamples/hello/firmware -include runtime/modelled.h \
+	$(CC) $(TEST_CFLAGS) $(HANDOVER_FLAGS) -include runtime/modelled.h \
 		-c tests/handover/handover.c -o $@.o
-	$(CC) $(TEST_CFLAGS) -Itests/handover -Iexamples/hello/firmware runtime/*.c $@.o \
+	$(CC) $(TEST_CFLAGS) $(HANDOVER_FLAGS) runtime/*.c $@.o \
 		tests/handover_test.c -lpthread -o $@
+build/handover_test: HANDOVER_FLAGS := -Itests/handover -Iexamples/hello/firmware \
+	-DMDFW_HANDOVER_TRIGGER=0xFF0
 
 build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
 		runtime/bluepad32/*.c runtime/bluepad32/shim/*.h runtime/bluepad32/shim/*/*.h \

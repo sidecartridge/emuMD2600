@@ -27,17 +27,12 @@ extern "C" {
 #endif
 #endif
 
-#if __has_include("handover.h") && __has_include("romemul.h")
+#ifdef MDFW_HANDOVER_TRIGGER /* mdfw found this function in its handover.h */
 #include <stdbool.h>
 #include <stdint.h>
 #ifdef __cplusplus
-extern "C" {
+extern "C"
 #endif
-#include "handover.h"
-#ifdef HANDOVER_TRIGGER_ADDR /* as tests/handover/handover.h, not another one */
+bool handover_waitTrigger(uint32_t waitUs);
 #pragma weak handover_waitTrigger
-#endif
-#ifdef __cplusplus
-}
-#endif
 #endif

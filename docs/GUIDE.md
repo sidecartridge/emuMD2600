@@ -226,9 +226,9 @@ time. `runtime/turns.h` has the rules.
   and the log says so. Core 1's loop that hears the command channel is modelled
   (see below), and so is the wait for a hand-over: a firmware's own
   `handover_waitTrigger()` gives way to `runtime/handover.c`, if the folder of its
-  `handover.h` is in `mdfw.ini`'s `include`. One cycle at the address that
-  `HANDOVER_TRIGGER_ADDR` names ends it: how long the address holds is not
-  modelled.
+  `handover.h` is in `mdfw.ini`'s `include` and `HANDOVER_TRIGGER_ADDR` is a plain
+  number there. One cycle at that address ends it: how long the address holds is
+  not modelled.
 
 ### The board
 

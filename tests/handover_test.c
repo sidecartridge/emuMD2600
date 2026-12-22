@@ -18,6 +18,7 @@
 
 static uint8_t s_rom[4096] __attribute__((aligned(8192)));
 static bool s_on_core1;
+static uint32_t s_wait_us;
 static volatile bool s_go;             /* the test's word to start the wait */
 static volatile int s_seen;            /* -1: it waits */
 static volatile uint64_t s_from, s_to; /* its time */
@@ -35,7 +36,7 @@ static void wait_for_it(void) {
   while (!s_go) sleep_us(10);
   add_alarm_in_us(WAIT_US / 4, timer, NULL, true);
   s_from = time_us_64();
-  const bool seen = handover_waitTrigger(WAIT_US);
+  const bool seen = handover_waitTrigger(s_wait_us);
   s_to = time_us_64();
   s_seen = seen;
   for (;;) sleep_ms(1000);
@@ -52,6 +53,7 @@ static void app_main(void) {
 const mdfw_app_t mdfw_app = {.name = "handover", .version = "v0", .main = app_main};
 
 static void start(bool on_core1, const char *options) {
+  s_wait_us = WAIT_US;
   s_on_core1 = on_core1;
   s_go = false;
   s_seen = -1;
@@ -60,7 +62,8 @@ static void start(bool on_core1, const char *options) {
 }
 static void wait_starts(void) {
   s_go = true;
-  while (!s_from) console_cycle(0x80, 0, 0);
+  for (int i = 0; !s_from && i < 1000; i++) console_cycle(0x80, 0, 0);
+  CHECK(s_from);
 }
 static void stop(void) {
   CHECK(!s_end_code && !logged("modelled, not run"));
@@ -102,11 +105,22 @@ static void check_not_seen(const char *options) {
   stop();
 }
 
+/* No time to look, even with the read on the port. */
+static void check_no_time(void) {
+  start(true, "");
+  s_wait_us = 0;
+  s_go = true;
+  for (int i = 0; s_seen < 0 && i < 1000; i++) console_cycle(0x1000 | HANDOVER_TRIGGER_ADDR, 0, 0);
+  CHECK(s_seen == 0);
+  stop();
+}
+
 int main(void) {
   check_seen(false, "");
   check_seen(false, "every_cycle=1");
   check_seen(true, "");
   check_not_seen("");
   check_not_seen("every_cycle=1");
+  check_no_time();
   return test_result("handover_test");
 }

@@ -15,20 +15,17 @@
 #include "pico.h"
 #include "turns.h"
 
-#if __has_include("handover.h") && __has_include("romemul.h")
-#include "handover.h"
-#endif
-
-#ifdef HANDOVER_TRIGGER_ADDR /* as tests/handover/handover.h, not another one */
+#ifdef MDFW_HANDOVER_TRIGGER /* A0-A11, from the firmware's handover.h (mdfw) */
 
 #define CE 0x1000u
 
 static bool on_trigger(void *arg) {
   (void)arg;
-  return mdfw_engine_addr() == (CE | HANDOVER_TRIGGER_ADDR);
+  return mdfw_engine_addr() == (CE | MDFW_HANDOVER_TRIGGER);
 }
 
 bool handover_waitTrigger(uint32_t waitUs) {
+  if (!waitUs) return false; /* mdfw_wait() would look once */
   const uint32_t interrupts = save_and_disable_interrupts();
   const bool seen = mdfw_wait(on_trigger, NULL, mdfw_cycle_of_us(mdfw_time_us() + waitUs));
   restore_interrupts(interrupts);

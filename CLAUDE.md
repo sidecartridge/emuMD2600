@@ -53,8 +53,9 @@ These rules win over "Working style" below where the two differ.
 - `runtime/banks.c` stands in for a firmware's `banks_start()`, whose own copy gives way because
   `tools/mdfw` includes `runtime/modelled.h` first in each of its sources. `tests/banks_test.c`,
   built with and without the drive mask, has a check for each rule.
-- `runtime/handover.c` stands in for a firmware's `handover_waitTrigger()` in the same way.
-  `tests/handover_test.c` has its checks, and `tests/handover/` a copy that must give way.
+- `runtime/handover.c` stands in for a firmware's `handover_waitTrigger()`, if `tools/mdfw` finds it
+  and its address in the text of `handover.h`. `tests/handover_test.c` has its checks, and
+  `tests/handover/` a copy that must give way.
 - `runtime/channel.c` calls a firmware's own `channel_captureStay()` once a stay, on core 1, with
   the pins and the cycle counter that it reads scripted. `tests/channel_test.c` has its checks.
 - `--record` is the fork's (`src/common/AviRecorder.cxx`); `tests/record_test.py` reads its AVI back.
