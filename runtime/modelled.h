@@ -26,3 +26,13 @@ extern "C" {
 }
 #endif
 #endif
+
+#ifdef MDFW_HANDOVER_TRIGGER /* mdfw found this function in its handover.h */
+#include <stdbool.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C"
+#endif
+bool handover_waitTrigger(uint32_t waitUs);
+#pragma weak handover_waitTrigger
+#endif

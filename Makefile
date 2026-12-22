@@ -110,6 +110,18 @@ build/channel_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h 
 		tests/channel_test.c -lpthread -o $@
 build/channel_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1 -DVCSROM_MASK=1 -DVCSROM_CHANNEL=1
 
+# As mdfw builds a firmware's sources: runtime/modelled.h first.
+build/handover_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
+		include/*.h tests/console.h tests/handover_test.c tests/handover/* \
+		examples/hello/firmware/romemul.h
+	@mkdir -p build
+	$(CC) $(TEST_CFLAGS) $(HANDOVER_FLAGS) -include runtime/modelled.h \
+		-c tests/handover/handover.c -o $@.o
+	$(CC) $(TEST_CFLAGS) $(HANDOVER_FLAGS) runtime/*.c $@.o \
+		tests/handover_test.c -lpthread -o $@
+build/handover_test: HANDOVER_FLAGS := -Itests/handover -Iexamples/hello/firmware \
+	-DMDFW_HANDOVER_TRIGGER=0xFF0
+
 build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
 		runtime/bluepad32/*.c runtime/bluepad32/shim/*.h runtime/bluepad32/shim/*/*.h \
 		include/*.h tests/console.h tests/bluepad32_test.c
@@ -119,7 +131,8 @@ build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.
 
 # These two wait 10 s for a core that never stops: beside the others.
 test: build/turns_test build/runtime_test build/main_test build/board_test \
-		build/banks_test build/banks_mask_test build/channel_test build/bluepad32_test \
+		build/banks_test build/banks_mask_test build/channel_test build/handover_test \
+		build/bluepad32_test \
 		test-reboot
 	rm -rf build/test-sd build/test-pads
 	build/turns_test stuck & a=$$!; build/turns_test printing & b=$$!; \
@@ -130,6 +143,7 @@ test: build/turns_test build/runtime_test build/main_test build/board_test \
 	build/banks_test
 	build/banks_mask_test
 	build/channel_test
+	build/handover_test
 	build/bluepad32_test build/test-pads
 
 test-bluetooth: build/bluepad32_test
