@@ -62,8 +62,7 @@ def check_select(tmp):
 
 def check_restart(tmp):
     """The colour comes back, the rest starts again, and the console never
-    stopped. Twice the same, and also with the cores woken at each cycle (slow,
-    so in few frames)."""
+    stopped. Twice the same."""
     j, shot, said = run(tmp, "restart", "pal", *PRESSES, frames=60)
     v = j["variables"]
     assert (v["s_restarted"], v["s_colour"], v["s_presses"]) == (1, 2, 0), v
@@ -72,9 +71,17 @@ def check_restart(tmp):
     assert said.count("asked for a reboot") == 1, said
     again, shot2, _ = run(tmp, "again", "pal", *PRESSES, frames=60)
     assert j == again and open(shot, "rb").read() == open(shot2, "rb").read(), "not the same twice"
-    every, shot3, _ = run(tmp, "every", "pal", "every_cycle=1", *PRESSES, frames=60)
-    assert every["variables"]["mdfw.served"] == v["mdfw.served"], "another run at every cycle"
-    assert png(shot3) == png(shot)
+
+
+def check_every_cycle(tmp):
+    """The same for the 6507 with the cores woken at each cycle. That is slow,
+    more so in a container, so the restart comes within a few frames."""
+    presses = ("select=5+30", "up=40+40")
+    j, shot, _ = run(tmp, "soon", "pal", *presses, frames=8)
+    every, shot2, _ = run(tmp, "every", "pal", "every_cycle=1", *presses, frames=8)
+    assert j["variables"]["s_restarted"] == 1 and j["variables"]["s_colour"] == 1, j["variables"]
+    assert every["variables"]["mdfw.served"] == j["variables"]["mdfw.served"], "another run"
+    assert png(shot2) == png(shot)
 
 
 def check_fails(tmp):
@@ -105,6 +112,7 @@ CHECKS = [
     ("NTSC", check_plain("ntsc", 262)),
     ("SELECT changes the colour", check_select),
     ("UP restarts the board", check_restart),
+    ("the same at every cycle", check_every_cycle),
     ("the build that must fail", check_fails),
     ("a board's own pins", check_board_pins),
 ]
