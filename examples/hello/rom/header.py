@@ -4,7 +4,7 @@
 """header.py NAME=FILE.bin ...: the ROMs as C arrays, on standard output."""
 import sys
 
-print("/* Made by rom/Makefile from hello.asm. */")
+print("/* Made by rom/Makefile. */")
 for arg in sys.argv[1:]:
     name, path = arg.split("=")
     with open(path, "rb") as f:

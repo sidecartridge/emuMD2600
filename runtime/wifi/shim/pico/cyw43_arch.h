@@ -66,7 +66,7 @@ int cyw43_arch_lwip_protect(int (*func)(void *param), void *param);
 static inline void cyw43_arch_lwip_check(void) {}
 
 /* The chip's own pins: the LED (CYW43_WL_GPIO_LED_PIN) goes to the log
- * with --md-verbose on; VBUS reads as off (no USB). */
+ * with -V; VBUS reads as off (no USB). */
 void cyw43_arch_gpio_put(uint wl_gpio, bool value);
 bool cyw43_arch_gpio_get(uint wl_gpio);
 

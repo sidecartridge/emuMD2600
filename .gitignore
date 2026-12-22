@@ -58,6 +58,9 @@ dkms.conf
 # Scoped to this folder on purpose: the rest of docs/ is tracked.
 docs/epics/
 
+# Tests of firmwares that are not public
+tests/local/
+
 # What mdfw and make build
 build/
 __pycache__/

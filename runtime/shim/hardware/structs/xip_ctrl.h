@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Host stand-in for hardware/structs/xip_ctrl.h: the XIP cache's
  * registers, to be read and written; its streaming FIFO is always empty
- * (EmuMD's flash is plain memory). */
+ * (emuMD2600's flash is plain memory). */
 #ifndef MDFW_SHIM_HARDWARE_STRUCTS_XIP_CTRL_H
 #define MDFW_SHIM_HARDWARE_STRUCTS_XIP_CTRL_H
 #include "hardware/regs/addressmap.h"

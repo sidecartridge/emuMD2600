@@ -4,9 +4,9 @@
  *
  * File: pico.h
  * Description: Host stand-in for the Pico SDK's base header, so firmware
- *              code builds unchanged for EmuMD. Only what firmware
+ *              code builds unchanged for emuMD2600. Only what firmware
  *              logic commonly uses; hardware set-up belongs outside the
- *              .mdfw build (see docs/EMUMD-GUIDE.md). Add headers of your own in
+ *              .mdfw build (see docs/GUIDE.md). Add headers of your own in
  *              your project's shims folder for anything missing.
  */
 #ifndef MDFW_SHIM_PICO_H
@@ -94,8 +94,6 @@ static inline int32_t __mul_instruction(int32_t a, int32_t b) {
 }
 #define __fast_mul(a, b) __mul_instruction((a), (b))
 
-/* Interrupts: ROM3 "interrupts" run synchronously on the emulator's thread,
- * so masking them has nothing to do. */
 /* Core 0's: the interrupts modelled are its own (runtime/multicore.c). */
 uint32_t save_and_disable_interrupts(void);
 void restore_interrupts(uint32_t status);

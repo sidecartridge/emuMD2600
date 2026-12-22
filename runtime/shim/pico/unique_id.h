@@ -4,7 +4,7 @@
  *
  * File: pico/unique_id.h
  * Description: Host stand-in for the Pico SDK's board ID: E6614103E74D4401,
- *              or the 16 hex digits of --md-option board_id=.
+ *              or the 16 hex digits of -O board_id=.
  */
 #ifndef MDFW_SHIM_PICO_UNIQUE_ID_H
 #define MDFW_SHIM_PICO_UNIQUE_ID_H

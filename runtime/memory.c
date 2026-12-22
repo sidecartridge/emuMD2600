@@ -3,9 +3,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: memory.c
- * Description: The board's 16 MB of flash (mdfw_flash) and the RAM that
- *              the cartridge is served from (mdfw_rom_in_ram: ROM4, then
- *              ROM3), laid out in assembly so that the linker-script
+ * Description: The board's 16 MB of flash (mdfw_flash), laid out in assembly
+ *              so that the linker-script
  *              symbols of Booster and its apps are real symbols at their
  *              real offsets: _config_flash_start is 0xC00000 into the
  *              flash, and so on, so `&_config_flash_start - XIP_BASE`
@@ -41,10 +40,3 @@ __asm__(SECTION
         ".space 0xA000\n"
         LABEL(_global_config_flash_start) /* 0xFFF000: the global settings */
         ".space 0x1000\n");
-
-/* The 128 KB the cartridge is served from: ROM4 ($FA0000), then ROM3. */
-__asm__(SECTION
-        ".p2align 4\n"
-        LABEL(mdfw_rom_in_ram)
-        LABEL(__rom_in_ram_start__)
-        ".space 0x20000\n");

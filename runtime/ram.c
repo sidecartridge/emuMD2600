@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: ram.c
- * Description: The firmware's RAM across a reboot. An RP2040 starts each
+ * Description: The firmware's RAM across a reboot. An RP2350 starts each
  *              boot from cleared RAM, but here a reboot or a power cycle
  *              runs the same loaded .mdfw again, whose variables still
  *              hold what the last run left in them. So the first
@@ -17,7 +17,7 @@
  *              through a watchdog's reboot. After a power-on it holds noise
  *              (from the run's seed), never zeros.
  *
- *              Only in a .mdfw, loaded as Hatari loads it. A test built
+ *              Only in a .mdfw, loaded as Stella loads it. A test built
  *              as one program has its own variables in the same image,
  *              and they would be put back with the firmware's.
  */

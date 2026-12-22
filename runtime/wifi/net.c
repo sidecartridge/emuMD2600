@@ -10,7 +10,7 @@
  *              The device gets 10.0.2.15; 10.0.2.2 is this computer
  *              (its localhost) and 10.0.2.3 the DNS server.
  *
- *              --md-option wifi_forward=tcp:8080:80,udp:6969:69 lets this
+ *              -O wifi_forward=tcp:8080:80,udp:6969:69 lets this
  *              computer connect to the device (localhost:8080 reaches its
  *              port 80), and wifi_pcap=FILE saves every frame for
  *              Wireshark.
@@ -201,7 +201,7 @@ static const SlirpCb s_callbacks = {
     .notify = notify,
 };
 
-/* --md-option wifi_forward=[tcp:|udp:]HOSTPORT:DEVICEPORT,... */
+/* -O wifi_forward=[tcp:|udp:]HOSTPORT:DEVICEPORT,... */
 static void add_forwards(const char *list) {
   char spec[256];
   snprintf(spec, sizeof(spec), "%s", list);
@@ -244,7 +244,7 @@ bool mdfw_net_start(void) {
   inet_pton(AF_INET, "10.0.2.2", &cfg.vhost);
   inet_pton(AF_INET, "10.0.2.15", &cfg.vdhcp_start);
   inet_pton(AF_INET, "10.0.2.3", &cfg.vnameserver);
-  cfg.vhostname = "emumd";
+  cfg.vhostname = "emumd2600";
   cfg.if_mtu = 1500;
   cfg.if_mru = 1500;
   s_slirp = slirp_new(&cfg, &s_callbacks, NULL);

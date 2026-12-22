@@ -4,7 +4,7 @@
  *
  * File: sdcard.c
  * Description: The SidecarTridge template's sdcard.c (its sdcard.h API) on
- *              EmuMD's microSD card, the --md-sd folder through FatFs:
+ *              the microSD card, the --sd folder through FatFs:
  *              mounting, folders and sizes. The SPI speed settings are
  *              accepted and ignored.
  */

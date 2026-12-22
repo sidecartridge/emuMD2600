@@ -25,7 +25,7 @@
 #include "romemul.h"
 #endif
 
-#ifdef BANKS_GROUPS_MAX /* private-firmware's, not another banks.h */
+#ifdef BANKS_GROUPS_MAX /* as tests/banks/banks.h, not another one */
 
 #define OFFSET_MASK (ROMEMUL_ROM_SIZE - 1u)
 #define CE 0x1000u

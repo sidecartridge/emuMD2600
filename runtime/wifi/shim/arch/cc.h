@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: arch/cc.h
- * Description: lwIP's port to EmuMD, in place of the Pico SDK's: the
- *              compiler, assertions (a panic, as on the RP2040),
+ * Description: lwIP's port to emuMD2600, in place of the Pico SDK's: the
+ *              compiler, assertions (a panic, as on the RP2350),
  *              random numbers and debug output (DPRINTF's way, with
- *              --md-verbose on).
+ *              -V).
  */
 #ifndef MDFW_SHIM_ARCH_CC_H
 #define MDFW_SHIM_ARCH_CC_H

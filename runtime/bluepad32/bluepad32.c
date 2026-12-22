@@ -8,7 +8,7 @@
  *              mdfw.ini: the custom-platform interface (shim/uni.h), with
  *              scripted controllers in place of the radio. There is no
  *              Bluetooth on the far side. The pads come from a script
- *              named with --md-option pads=FILE, which connects them,
+ *              named with -O pads=FILE, which connects them,
  *              moves their sticks and presses their buttons at the times
  *              it says, in emulated milliseconds from uni_init():
  *
@@ -252,7 +252,7 @@ static void read_script(void) {
   const char *path = mdfw_option("pads");
   if (!path || !*path) {
     s_script[0] = 0;
-    mdfw_log("Bluepad32: no pads (--md-option pads=FILE scripts some)");
+    mdfw_log("Bluepad32: no pads (-O pads=FILE scripts some)");
     return;
   }
   snprintf(s_script, sizeof(s_script), "%s", path);

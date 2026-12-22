@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 #include "banks.h"
-#ifdef BANKS_GROUPS_MAX /* private-firmware's, not another banks.h */
+#ifdef BANKS_GROUPS_MAX /* as tests/banks/banks.h, not another one */
 #pragma weak banks_start
 #if defined(VCSROM_PAGEWORK) && (VCSROM_PAGEWORK != 0)
 #pragma weak banks_setPageWork
