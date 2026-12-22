@@ -26,6 +26,7 @@
 
 static const emumd2600_host_t *s_host;
 static bool s_on, s_ended, s_reboot_pending;
+static bool s_count_contentions; /* and do not end the run */
 static bool s_started; /* init is over, and it returned s_init_rc */
 static int s_init_rc;
 
@@ -115,8 +116,9 @@ void mdfw_runtime_fault(const char *fmt, ...) {
 
 /* On the emulator's thread (a timer's callback) a panic leaves the bus call.
  * _setjmp, as macOS's setjmp makes system calls, and this is once a cycle. */
-static jmp_buf s_leave;
-static bool s_can_leave;
+/* Kept across a reboot, which happens inside one. */
+static jmp_buf s_leave MDFW_KEEP;
+static bool s_can_leave MDFW_KEEP;
 
 void panic(const char *fmt, ...) {
   va_list ap;
@@ -208,7 +210,10 @@ static void core0(void) {
 #define BACKGROUND_CYCLES 64u
 #define PACE_CYCLES (1u << 14)
 static void background(void) {
-  if (mdfw_cycle() % BACKGROUND_CYCLES || mdfw_runtime_halted()) return;
+  if (mdfw_cycle() % BACKGROUND_CYCLES || mdfw_runtime_halted() ||
+      mdfw_runtime_irqs_off()) {
+    return;
+  }
   mdfw_runtime_async_turn();
   if (mdfw_app.main && mdfw_app.poll && s_started) mdfw_app.poll();
   if (mdfw_cycle() % PACE_CYCLES == 0) mdfw_runtime_wifi_pace(mdfw_time_us());
@@ -227,6 +232,8 @@ static void boot(const emumd2600_host_t *host, bool cold) {
   /* What a test built as one program still holds from its last run. */
   s_ended = s_reboot_pending = s_started = false;
   s_init_rc = 0;
+  const char *contention = mdfw_option("contention");
+  s_count_contentions = contention && strcmp(contention, "count") == 0;
   mdfw_turns_power_on(host->clock_hz, mdfw_option_int("every_cycle", 0) != 0, cold);
   if (cold) mdfw_runtime_random_seed(host->seed);
   mdfw_engine_reset();
@@ -286,9 +293,12 @@ static int plugin_power_on(const emumd2600_host_t *host, uint64_t cycle) {
       const bool again = s_reboot_pending && !s_ended;
       if (!again && (s_ended || s_init_rc != 0 || mdfw_engine_live())) break;
       /* One that reboots each time it starts has to get to the limit. */
-      const uint64_t next = again ? mdfw_cycle() + REBOOT_CYCLES : mdfw_turns_next();
-      if (next > limit) break;
-      mdfw_turns_set_cycle(next);
+      uint64_t next = again ? mdfw_cycle() + REBOOT_CYCLES : mdfw_turns_next();
+      const uint64_t step = (mdfw_cycle() / BACKGROUND_CYCLES + 1u) * BACKGROUND_CYCLES;
+      if (!again && next > step) next = step;
+      mdfw_turns_set_cycle(next < limit ? next : limit);
+      if (next >= limit) break;
+      background();
     }
   }
   s_can_leave = false;
@@ -304,8 +314,7 @@ static int plugin_power_on(const emumd2600_host_t *host, uint64_t cycle) {
 /* The 6507 and the board would both drive the bus. */
 static void contention(uint16_t addr) {
   s_contentions++;
-  const char *option = mdfw_option("contention");
-  if (option && strcmp(option, "count") == 0) return;
+  if (s_count_contentions) return;
   char why[100];
   snprintf(why, sizeof(why), "the 6507 wrote to $%04X, which the board drives", 0xE000u | addr);
   mdfw_log("%s", why);
@@ -314,14 +323,8 @@ static void contention(uint16_t addr) {
 
 static void hash(uint64_t v) { s_served = (s_served ^ v) * 0x100000001B3u; }
 
-static emumd2600_answer_t plugin_bus(const emumd2600_cycle_t *c) {
+static emumd2600_answer_t cycles_until(const emumd2600_cycle_t *c) {
   emumd2600_answer_t answer = {0, 0};
-  if (!s_on) return answer;
-  s_can_leave = true;
-  if (_setjmp(s_leave) != 0) {
-    s_can_leave = false;
-    return (emumd2600_answer_t){0, 0};
-  }
   /* In a WSYNC the 6507 stops with its next read already on the port, for all
    * the cycles until this one; the firmware runs in them. */
   for (uint64_t last = c->cycle + s_ahead; mdfw_cycle() < last;) {
@@ -333,15 +336,25 @@ static emumd2600_answer_t plugin_bus(const emumd2600_cycle_t *c) {
     mdfw_turns_run();
     background();
   }
-  s_can_leave = false;
   if (c->write && c->addr >= 0x1000 && answer.drive) contention(c->addr);
   hash(c->cycle << 29 ^ (uint64_t)c->addr << 16 ^ (uint64_t)answer.data << 8 ^ answer.drive);
   return answer;
 }
 
-/* The list the emulator reads: mdfw.ini's (a table mdfw makes), and ours. */
-__attribute__((weak)) const emumd2600_variable_t *const mdfw_variable_tables[] = {NULL};
+static emumd2600_answer_t plugin_bus(const emumd2600_cycle_t *c) {
+  if (s_on) {
+    s_can_leave = true;
+    if (_setjmp(s_leave) == 0) {
+      const emumd2600_answer_t answer = cycles_until(c);
+      s_can_leave = false;
+      return answer;
+    }
+    s_can_leave = false;
+  }
+  return (emumd2600_answer_t){0, 0};
+}
 
+/* The list the emulator reads: mdfw.ini's (variables.c), and ours. */
 static const emumd2600_variable_t *variables(void) {
   static emumd2600_variable_t *s_all MDFW_KEEP;
   const emumd2600_variable_t own[] = {

@@ -330,8 +330,10 @@ static void fw_registers(void) {
 }
 
 static volatile unsigned s_boots;
+static uint64_t s_rand[4];
 static void fw_reboot(void) {
   serve();
+  s_rand[s_boots] = get_rand_64();
   s_boots++;
   if (s_boots < 3) {
     sleep_us(50);
@@ -385,6 +387,7 @@ static void check_rest(void) {
   const uint64_t before = mdfw_time_us();
   run_us(300);
   CHECK(s_boots == 3 && s_step == 3 && mdfw_time_us() > before);
+  CHECK(s_rand[0] != s_rand[1] && s_rand[1] != s_rand[2]);
   stop();
 
   s_got = 0;
@@ -425,6 +428,236 @@ static void check_bus(void) {
   CHECK(s_end_code == 0);
   const emumd2600_variable_t *v = s_plugin->variables;
   CHECK(!strcmp(v[0].name, "mdfw.contentions") && *(const volatile uint64_t *)v[0].at == 1);
+  stop();
+}
+
+/* ---- Orders and limits --------------------------------------------------- */
+
+static mutex_t s_mutex2;
+static volatile int s_flag2;
+static int s_which;
+static volatile unsigned s_count;
+
+/* A byte changed in the very cycle that reads it: the 6507 has the old one. */
+static void fw_change(void) {
+  serve();
+  s_rom[5] = 0;
+  for (uint32_t last = 0;;) {
+    const uint32_t a = gpio_get_all() >> 6 & 0xFFFu;
+    if (a == 5 && last != 5) s_rom[5]++;
+    last = a;
+  }
+}
+
+/* What core 1 does when the 6507 reads the mark, core 0 sees in that cycle. */
+static void core1_wakes(void) {
+  const int mark = romemul_watchStart(0xE10);
+  if (s_which == 2) mutex_enter_blocking(&s_mutex);
+  while (!romemul_watchTake(mark)) tight_loop_contents();
+  if (s_which == 0) multicore_fifo_push_blocking(1);
+  if (s_which == 1) sem_release(&s_sem);
+  if (s_which == 2) mutex_exit(&s_mutex);
+  mdfw_wait_forever();
+}
+static void fw_wakes(void) {
+  serve();
+  sem_init(&s_sem, 0, 1);
+  mutex_init(&s_mutex);
+  multicore_launch_core1(core1_wakes);
+  sleep_us(5);
+  s_step = 1;
+  if (s_which == 0) while (!multicore_fifo_rvalid()) {}
+  if (s_which == 1) while (!sem_try_acquire(&s_sem)) {}
+  if (s_which == 2) while (!mutex_try_enter(&s_mutex, NULL)) {}
+  s_step = 2;
+}
+
+static void fw_depth(void) {
+  serve();
+  const int mark = romemul_watchStart(0xE10);
+  sleep_us(100);
+  s_count = romemul_watchTake(mark);
+}
+
+/* It takes the lock again as soon as it frees it. */
+static void core1_greedy(void) {
+  for (;;) {
+    mutex_enter_blocking(&s_mutex2);
+    sleep_us(100);
+    mutex_exit(&s_mutex2);
+  }
+}
+static void fw_fair(void) {
+  serve();
+  mutex_init(&s_mutex2);
+  multicore_launch_core1(core1_greedy);
+  sleep_us(150);
+  mutex_enter_blocking(&s_mutex2);
+  s_took = time_us_32();
+}
+
+static bool on_flag(repeating_timer_t *rt) {
+  (void)rt;
+  s_flag2 = 1;
+  return false;
+}
+static void fw_interrupt(void) {
+  serve();
+  add_repeating_timer_us(100, on_flag, NULL, &s_timer);
+  while (!s_flag2) {
+    if (s_which) __wfi();
+    else __wfe();
+  }
+  s_took = time_us_32();
+}
+
+/* An interrupt comes after the critical section, not inside it. */
+static volatile bool s_inside;
+static bool on_section(repeating_timer_t *rt) {
+  (void)rt;
+  CHECK(!s_inside);
+  critical_section_enter_blocking(&s_cs);
+  busy_wait_us(3);
+  critical_section_exit(&s_cs);
+  s_count++;
+  return true;
+}
+static void fw_section(void) {
+  serve();
+  critical_section_init(&s_cs);
+  add_repeating_timer_us(-100, on_section, NULL, &s_timer);
+  for (;;) {
+    critical_section_enter_blocking(&s_cs);
+    s_inside = true;
+    busy_wait_us(5);
+    s_inside = false;
+    critical_section_exit(&s_cs);
+    sleep_us(1);
+  }
+}
+
+static bool on_clock(repeating_timer_t *rt) {
+  (void)rt;
+  s_count++;
+  const uint32_t from = time_us_32();
+  while (time_us_32() - from < 5u) tight_loop_contents();
+  return true;
+}
+static void fw_clock_timer(void) {
+  serve();
+  add_repeating_timer_us(100, on_clock, NULL, &s_timer);
+}
+
+/* Loops that wait for a variable while something else says yes. */
+static void core1_flag(void) {
+  sleep_ms(1);
+  s_flag2 = 1;
+}
+static void fw_yes(void) {
+  serve();
+  critical_section_init(&s_cs);
+  sem_init(&s_sem, 1, 1);
+  multicore_launch_core1(core1_flag);
+  const absolute_time_t t = make_timeout_time_us(100);
+  while (!s_flag2) {
+    if (s_which == 0) {
+      critical_section_enter_blocking(&s_cs);
+      critical_section_exit(&s_cs);
+    } else if (s_which == 1) {
+      if (time_reached(t)) s_count = 1;
+    } else {
+      s_count = (unsigned)sem_available(&s_sem);
+    }
+  }
+  s_step = 1;
+}
+
+static void fw_late(void) { /* 1050 round trips, or a long wait, then it serves */
+  if (s_which == 0) {
+    multicore_launch_core1(core1_echo);
+    for (uint32_t i = 0; i < 1050; i++) {
+      multicore_fifo_push_blocking(i);
+      multicore_fifo_pop_blocking();
+    }
+  } else {
+    sleep_ms(2500);
+  }
+  serve();
+}
+
+static void fw_option(void) {
+  serve();
+  const char *mode = mdfw_option("mode");
+  sleep_us(50);
+  s_step = !strcmp(mode, "fast") && gpio_get(40) == gpio_get(41);
+}
+
+static void start_which(void (*fw)(void), int which, const char *options) {
+  s_which = which;
+  s_step = s_flag2 = 0;
+  s_count = s_took = 0;
+  start(fw, options);
+}
+
+static void check_limits(void) {
+  start_which(fw_change, 0, "");
+  for (int i = 0; i < 4; i++) {
+    CHECK(console_read(0x1005) == i);
+    console_cycle(0x80, 0, 0);
+  }
+  stop();
+  for (int i = 0; i < 3; i++) {
+    start_which(fw_wakes, i, "");
+    run_us(200);
+    CHECK(s_step == 1);
+    console_cycle(0x1E10, 0, 0);
+    CHECK(s_step == 2);
+    stop();
+  }
+  start_which(fw_depth, 0, "");
+  for (int i = 0; i < 6; i++) {
+    console_cycle(0x1E10, 0, 0);
+    console_cycle(0x80, 0, 0);
+  }
+  run_us(200);
+  CHECK(s_count == 4);
+  stop();
+  start_which(fw_fair, 0, "");
+  run_us(1000);
+  CHECK(s_took >= 200 && s_took < 205);
+  stop();
+  for (int i = 0; i < 2; i++) {
+    start_which(fw_interrupt, i, "");
+    run_us(500);
+    CHECK(s_took >= 100 && s_took < 103);
+    stop();
+  }
+  start_which(fw_section, 0, "");
+  run_us(10050);
+  CHECK(s_count >= 98 && s_end_code == 0);
+  stop();
+  start_which(fw_clock_timer, 0, "");
+  run_us(1000);
+  CHECK(s_end_code == EMUMD2600_END_FAULT && s_count == 1); /* nothing runs after it */
+  stop();
+  for (int i = 0; i < 3; i++) {
+    start_which(fw_yes, i, "");
+    run_us(1500);
+    CHECK(s_step == 1);
+    stop();
+  }
+  start_which(fw_late, 0, "");
+  CHECK(console_cycle(0x1FFC, 0, 0).drive == 0xFF);
+  stop();
+  start_which(fw_late, 1, "");
+  CHECK(mdfw_time_us() >= 2000000 && console_cycle(0x1FFC, 0, 0).drive == 0);
+  run_us(500100);
+  CHECK(console_cycle(0x1FFC, 0, 0).drive == 0xFF);
+  stop();
+  start_which(fw_option, 0, "mode=fast;contention=count");
+  console_cycle(0x1000, 1, 1);
+  run_us(200);
+  CHECK(s_step == 1);
   stop();
 }
 
@@ -495,11 +728,17 @@ static volatile bool s_flag;
 static void fw_stuck(void) {
   serve();
   sleep_us(10);
-  while (!s_flag) s_rounds++;
+  while (!s_flag) {
+    s_rounds++;
+    if (s_which) printf("."); /* it has printf's lock most of the time */
+  }
 }
 
 int main(int argc, char **argv) {
-  if (argc > 1 && !strcmp(argv[1], "stuck")) {
+  if (argc > 1) { /* stuck, or printing */
+    s_which = !strcmp(argv[1], "printing");
+    if (s_which) setvbuf(stdout, NULL, _IONBF, 0);
+    if (s_which && !freopen("/dev/null", "w", stdout)) return 1;
     start(fw_stuck, "");
     run_us(50);
     CHECK(s_end_code == EMUMD2600_END_FAULT && strstr(s_end_why, "core 0 is in a loop"));
@@ -508,7 +747,8 @@ int main(int argc, char **argv) {
     nanosleep(&ts, NULL);
     CHECK(s_rounds == rounds);
     stop();
-    return test_result("turns_test stuck");
+    fprintf(stderr, "turns_test %s: %s\n", argv[1], s_fails ? "FAIL" : "OK");
+    return s_fails ? 1 : 0;
   }
   check_follow("");
   check_follow("every_cycle=1");
@@ -519,6 +759,7 @@ int main(int argc, char **argv) {
   check_power_off();
   check_rest();
   check_bus();
+  check_limits();
   check_repeats();
   return test_result("turns_test");
 }

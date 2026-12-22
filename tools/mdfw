@@ -391,8 +391,10 @@ def variable_sources(proj):
         write_if_changed(instead[src], (
             "/* Made by mdfw from mdfw.ini's [variables]. */\n#include %s\n"
             "#include \"mdfw.h\"\n"
+            "#ifdef __cplusplus\nextern \"C\"\n#endif\n"
+            "extern const emumd2600_variable_t mdfw_variables_%d[];\n"
             "const emumd2600_variable_t mdfw_variables_%d[] = {\n%s    {0, 0, 0}};\n")
-            % (json.dumps(src), n, rows))
+            % (json.dumps(src), n, n, rows))
     tables = os.path.join(folder, "tables.c")
     names = ["mdfw_variables_%d" % n for n in range(len(instead))]
     write_if_changed(tables, (

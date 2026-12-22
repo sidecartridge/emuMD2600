@@ -24,6 +24,8 @@
 void mdfw_wifi_lock(void);
 void mdfw_wifi_unlock(void);
 bool mdfw_wifi_trylock(void);
+/* Free, once the cores have stopped: one may have had it. */
+void mdfw_wifi_lock_reset(void);
 
 /* cyw43.c, for async_context.c (lock held): mark the chip's worker
  * pending if it has something to do, and when lwIP next wants a turn. */

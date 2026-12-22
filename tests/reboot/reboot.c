@@ -14,6 +14,7 @@
 #include "hardware/flash.h"
 #include "hardware/watchdog.h"
 #include "mdfw.h"
+#include "pico/stdlib.h"
 
 extern bool romemul_start(const uint8_t *rom);
 extern int romemul_watchStart(uint32_t addr);
@@ -33,7 +34,18 @@ static struct {
   unsigned caused;          /* watchdog_caused_reboot() */
 } s_found;
 
+static repeating_timer_t s_timer;
+static bool on_timer(repeating_timer_t *rt) {
+  (void)rt;
+  panic("in a timer");
+}
+
 static void app_main(void) {
+  if (mdfw_option_int("panic", 0)) { /* before it serves, and after a reboot */
+    if (!watchdog_caused_reboot()) watchdog_reboot(0, 0, 0);
+    add_repeating_timer_us(100, on_timer, NULL, &s_timer);
+    for (;;) sleep_ms(1);
+  }
   s_runs++;
   s_found.data = s_data;
   s_data = 99;

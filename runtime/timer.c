@@ -146,8 +146,8 @@ bool cancel_repeating_timer(repeating_timer_t *timer) {
  * that is late is late once, not a burst of catch-ups. Emulated time
  * only moves on between calls, so a repeating timer whose callback is
  * slow is not a problem here as it would be on the RP2040. */
-void mdfw_runtime_run_timers(uint64_t now_us) {
-  if (now_us < s_next_due) return;
+bool mdfw_runtime_run_timers(uint64_t now_us) {
+  if (now_us < s_next_due) return false;
   for (int i = 0; i < MAX_TIMERS; i++) {
     timer_slot_t t = s_timers[i];
     if (!t.id || t.due_us > now_us) continue;
@@ -179,6 +179,7 @@ void mdfw_runtime_run_timers(uint64_t now_us) {
     }
   }
   update_next_due();
+  return true;
 }
 
 uint64_t mdfw_runtime_timers_next(void) { return s_next_due; }

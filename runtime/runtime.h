@@ -22,7 +22,10 @@ void mdfw_runtime_fault(const char *fmt, ...) __attribute__((format(printf, 1, 2
 bool mdfw_runtime_halted(void);
 
 /* Pico SDK timers and alarms, fired on the emulator's thread. */
-void mdfw_runtime_run_timers(uint64_t now_us);
+bool mdfw_runtime_run_timers(uint64_t now_us); /* true if one was due */
+/* multicore.c: an interrupt came; a critical section keeps them off. */
+void mdfw_runtime_irq_ran(void);
+bool mdfw_runtime_irqs_off(void);
 uint64_t mdfw_runtime_timers_next(void); /* when the next is due */
 void mdfw_runtime_timers_reset(void);
 void mdfw_runtime_random_seed(uint32_t seed);

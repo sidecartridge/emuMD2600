@@ -89,7 +89,7 @@ These options are the runtime's:
 | --- | --- |
 | `flash=FILE` | what the flash holds at power-on; `flash_save=1` also saves it there |
 | `contention=count` | count the writes to an address the board drives (`mdfw.contentions`), instead of ending the run at the first |
-| `every_cycle=1` | wake a core that waits at every cycle: slow, and the 6507 must see the same |
+| `every_cycle=1` | wake a core that waits at every cycle, for a test: slow. The 6507 sees the same if the firmware's loops use the bus, a watcher, a FIFO, a lock or `time_reached()` |
 
 Stella's saved states, time machine and format changes are off with a `.mdfw`:
 its program cannot go back, and it was told the format at power-on. Reloading
@@ -104,6 +104,10 @@ new in the bus, the clock or a watcher. **It takes no emulated time**, so a run
 says whether the firmware does the right thing, and never whether it does it in
 time. `runtime/turns.h` has the rules.
 
+- A loop that finds nothing looks again up to 64 cycles later. The bus, a
+  watcher, a FIFO, a lock or the time `time_reached()` asks about wakes it at
+  once; a plain variable that the other core changes, or the clock read as a
+  number, does not.
 - A loop on a plain variable needs `tight_loop_contents()` in it; without it the
   run ends after 10 seconds.
 - The bus engine is a model of `romemul.h`'s functions (`runtime/engine.c`).

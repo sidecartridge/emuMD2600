@@ -140,7 +140,11 @@ uint32_t gpio_get_all(void) {
 }
 
 bool gpio_get(uint gpio) {
-  const uint32_t bit = 1u << (gpio & 31u);
+  if (gpio > 31) { /* the RP2350B's upper pins: nothing says what they read */
+    mdfw_idle(MDFW_POLL_PINS);
+    return true;
+  }
+  const uint32_t bit = 1u << gpio;
   mdfw_idle(bit & BUS_PINS ? MDFW_POLL_BUS : MDFW_POLL_PINS);
   return (pins() & bit) != 0;
 }

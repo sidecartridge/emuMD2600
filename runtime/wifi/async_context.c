@@ -23,27 +23,11 @@
 /* The lock                                                             */
 /* ------------------------------------------------------------------ */
 
-/* Whoever has it may wait inside, so the others wait their turn for it. */
-static int s_owner = -1; /* mdfw_turn_self() */
-static unsigned s_depth;
-
-static bool lock_free(void *arg) {
-  (void)arg;
-  return s_depth == 0;
-}
-
-bool mdfw_wifi_trylock(void) {
-  if (s_depth && s_owner != mdfw_turn_self()) return false;
-  s_owner = mdfw_turn_self();
-  s_depth++;
-  return true;
-}
-
-void mdfw_wifi_lock(void) {
-  while (!mdfw_wifi_trylock()) mdfw_wait(lock_free, NULL, MDFW_NEVER);
-}
-
-void mdfw_wifi_unlock(void) { s_depth--; }
+static mdfw_lock_t s_lock;
+bool mdfw_wifi_trylock(void) { return mdfw_trylock(&s_lock); }
+void mdfw_wifi_lock(void) { mdfw_lock(&s_lock); }
+void mdfw_wifi_unlock(void) { mdfw_unlock(&s_lock); }
+void mdfw_wifi_lock_reset(void) { s_lock = (mdfw_lock_t){0}; }
 
 void async_context_acquire_lock_blocking(async_context_t *context) {
   (void)context;
@@ -205,7 +189,7 @@ static bool work_ready(async_context_t *c) {
   for (async_when_pending_worker_t *w = c->when_pending_list; w; w = w->next) {
     if (__atomic_load_n(&w->work_pending, __ATOMIC_ACQUIRE)) return true;
   }
-  return time_reached(c->next_time);
+  return mdfw_time_us() >= c->next_time;
 }
 
 /* How many times work has been done, by any thread: a background
@@ -226,7 +210,7 @@ static bool run_work(async_context_t *c) {
   }
   /* The timeouts due now: one that adds itself again for now waits for
    * the next turn. */
-  const absolute_time_t now = get_absolute_time();
+  const absolute_time_t now = mdfw_time_us();
   async_at_time_worker_t *due = NULL, **tail = &due, *t, *next_t;
   while ((t = c->at_time_list) && t->next_time <= now) {
     c->at_time_list = t->next;
@@ -247,8 +231,9 @@ static bool run_work(async_context_t *c) {
 
 void async_context_poll(async_context_t *c) {
   mdfw_wifi_lock();
-  run_work(c);
+  const bool did = run_work(c);
   mdfw_wifi_unlock();
+  if (!did) mdfw_idle(MDFW_POLL_APP);
 }
 
 void async_context_wait_until(async_context_t *c, absolute_time_t until) {

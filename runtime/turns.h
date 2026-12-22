@@ -58,6 +58,21 @@ void mdfw_wake(unsigned source);
 void mdfw_clock_read(void);
 /* The core asked whether this time has come: it is woken then. */
 void mdfw_clock_asked(uint64_t us);
+/* Something that says yes at once, as a free lock: a loop round it alone waits
+ * for a variable, and ends the turn after very many. */
+void mdfw_spin(void);
+
+/* ---- Locks ------------------------------------------------------------- */
+
+/* Recursive. Whoever has it may wait inside. A core that frees it and takes it
+ * again lets one that waits for it go first. */
+typedef struct {
+  int owner; /* mdfw_turn_self() + 1; 0: free */
+  unsigned depth;
+} mdfw_lock_t;
+bool mdfw_trylock(mdfw_lock_t *lock);
+void mdfw_lock(mdfw_lock_t *lock);
+void mdfw_unlock(mdfw_lock_t *lock);
 
 /* 0 or 1 on a core's thread; MDFW_CONSOLE on the emulator's, where timer
  * callbacks run as the interrupt they are, and cannot wait. */

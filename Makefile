@@ -71,10 +71,11 @@ build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.
 	$(CC) $(TEST_CFLAGS) -Iruntime/bluepad32/shim runtime/*.c runtime/bluepad32/*.c \
 		tests/bluepad32_test.c -lpthread -o $@
 
-# turns_test stuck waits 10 s for a core that never stops: beside the others.
+# These two wait 10 s for a core that never stops: beside the others.
 test: build/turns_test build/runtime_test build/main_test build/bluepad32_test test-reboot
 	rm -rf build/test-sd build/test-pads
-	build/turns_test stuck & stuck=$$!; build/turns_test && wait $$stuck
+	build/turns_test stuck & a=$$!; build/turns_test printing & b=$$!; \
+		build/turns_test && wait $$a && wait $$b
 	build/runtime_test build/test-sd
 	build/main_test
 	build/bluepad32_test build/test-pads

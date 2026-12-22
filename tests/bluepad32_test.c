@@ -23,7 +23,13 @@
 
 /* ---- the firmware, and the log ---------------------------------------- */
 
-const mdfw_app_t mdfw_app = {.name = "bt", .version = "v0"};
+/* It serves at once, so the console starts with the board's clock at 0. */
+extern bool romemul_start(const uint8_t *rom);
+static int app_init(void) {
+  static const uint8_t rom[4096] __attribute__((aligned(4096)));
+  return romemul_start(rom) ? 0 : 1;
+}
+const mdfw_app_t mdfw_app = {.name = "bt", .version = "v0", .init = app_init};
 
 static void clear_log(void) { s_log[0] = 0; }
 

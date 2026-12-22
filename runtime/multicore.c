@@ -37,7 +37,28 @@ void mdfw_wfe(void) {
   mdfw_wait(event_set, &core, deadline(1000));
   s_event[core] = false;
 }
-void mdfw_wfi(void) { mdfw_wait(NULL, NULL, deadline(1000)); }
+
+/* The timers' interrupts, core 0's. A core that waits in a critical section
+ * has them off, and they come after it. */
+static unsigned s_irqs, s_irqs_off[2];
+
+bool mdfw_runtime_irqs_off(void) { return s_irqs_off[0] || s_irqs_off[1]; }
+void mdfw_runtime_irq_ran(void) {
+  s_irqs++;
+  s_event[0] = true;
+}
+
+static bool irq_since(void *before) { return s_irqs != *(unsigned *)before; }
+void mdfw_wfi(void) {
+  unsigned before = s_irqs;
+  mdfw_wait(irq_since, &before, deadline(1000));
+}
+
+static void irqs_off(void) { s_irqs_off[get_core_num()]++; }
+static void irqs_on(void) {
+  unsigned *off = &s_irqs_off[get_core_num()];
+  if (*off) --*off;
+}
 
 /* ------------------------------------------------------------------ */
 /* FIFOs: fifo[n] carries words from core n to the other core           */
@@ -78,13 +99,15 @@ static bool fifo_pop(uint32_t *v, uint64_t until) {
 
 bool multicore_fifo_rvalid(void) {
   fifo_t *f = fifo_in();
-  if (!has_word(f)) mdfw_idle(MDFW_POLL_FIFO_IN);
+  if (has_word(f)) mdfw_spin();
+  else mdfw_idle(MDFW_POLL_FIFO_IN);
   return has_word(f);
 }
 
 bool multicore_fifo_wready(void) {
   fifo_t *f = fifo_out();
-  if (!has_room(f)) mdfw_idle(MDFW_POLL_FIFO_OUT);
+  if (has_room(f)) mdfw_spin();
+  else mdfw_idle(MDFW_POLL_FIFO_OUT);
   return has_room(f);
 }
 
@@ -115,10 +138,14 @@ void multicore_launch_core1(void (*entry)(void)) {
 }
 
 /* Stops core 1 where it waits. */
-void multicore_reset_core1(void) { mdfw_core_stop(1); }
+void multicore_reset_core1(void) {
+  mdfw_core_stop(1);
+  s_irqs_off[1] = 0;
+}
 
 void mdfw_runtime_multicore_stop(void) {
-  mdfw_core_stop(1);
+  multicore_reset_core1();
+  s_irqs_off[0] = 0;
   memset(s_fifo, 0, sizeof(s_fifo));
 }
 
@@ -129,41 +156,8 @@ void mdfw_tight_loop(void) { mdfw_clock_read(); }
 /* Locks: spin locks, critical sections, mutexes                        */
 /* ------------------------------------------------------------------ */
 
-/* Recursive, as EmuMD has them. Who has it: a core, or the timer's
- * interrupt, which finds a lock held only by a core that waits inside it. */
-typedef struct {
-  int owner; /* mdfw_turn_self() + 1; 0: free */
-  unsigned depth;
-} lock_t;
-
-static bool can_lock(void *arg) {
-  const lock_t *l = arg;
-  return l->owner == 0 || l->owner == mdfw_turn_self() + 1;
-}
-/* Asked by the console for the core that waits: free is what it waits for. */
-static bool is_free(void *arg) { return ((const lock_t *)arg)->owner == 0; }
-
-static void take(lock_t *l) {
-  if (!can_lock(l)) mdfw_wait(is_free, l, MDFW_NEVER);
-  l->owner = mdfw_turn_self() + 1;
-  l->depth++;
-}
-
-static bool try_take(lock_t *l) {
-  if (!can_lock(l)) mdfw_idle(MDFW_POLL_LOCK);
-  if (!can_lock(l)) return false;
-  take(l);
-  return true;
-}
-
-static void release(lock_t *l) {
-  if (l->depth && --l->depth) return;
-  l->owner = 0;
-  mdfw_wake(MDFW_POLL_LOCK);
-}
-
 static spin_lock_t s_spin_regs[32];
-static lock_t s_spin[32];
+static mdfw_lock_t s_spin[32];
 static uint32_t s_spin_claimed;
 
 spin_lock_t *spin_lock_instance(uint lock_num) { return &s_spin_regs[lock_num & 31u]; }
@@ -182,39 +176,52 @@ int spin_lock_claim_unused(bool required) {
 void spin_lock_claim(uint lock_num) { s_spin_claimed |= 1u << (lock_num & 31u); }
 void spin_lock_unclaim(uint lock_num) { s_spin_claimed &= ~(1u << (lock_num & 31u)); }
 void spin_lock_unsafe_blocking(spin_lock_t *lock) {
-  take(&s_spin[spin_lock_get_num(lock) & 31u]);
+  mdfw_lock(&s_spin[spin_lock_get_num(lock) & 31u]);
 }
 void spin_unlock_unsafe(spin_lock_t *lock) {
-  release(&s_spin[spin_lock_get_num(lock) & 31u]);
+  mdfw_unlock(&s_spin[spin_lock_get_num(lock) & 31u]);
 }
 uint32_t spin_lock_blocking(spin_lock_t *lock) {
   spin_lock_unsafe_blocking(lock);
+  irqs_off();
   return 0;
 }
 void spin_unlock(spin_lock_t *lock, uint32_t saved_irq) {
   (void)saved_irq;
+  irqs_on();
   spin_unlock_unsafe(lock);
 }
 
-void critical_section_init(critical_section_t *cs) { cs->impl = calloc(1, sizeof(lock_t)); }
+void critical_section_init(critical_section_t *cs) { cs->impl = calloc(1, sizeof(mdfw_lock_t)); }
 void critical_section_init_with_lock_num(critical_section_t *cs, uint lock_num) {
   (void)lock_num;
   critical_section_init(cs);
 }
-void critical_section_enter_blocking(critical_section_t *cs) { take(cs->impl); }
-void critical_section_exit(critical_section_t *cs) { release(cs->impl); }
+void critical_section_enter_blocking(critical_section_t *cs) {
+  mdfw_lock(cs->impl);
+  irqs_off();
+}
+void critical_section_exit(critical_section_t *cs) {
+  irqs_on();
+  mdfw_unlock(cs->impl);
+}
 void critical_section_deinit(critical_section_t *cs) {
   free(cs->impl);
   cs->impl = NULL;
 }
 
-void mutex_init(mutex_t *m) { m->impl = calloc(1, sizeof(lock_t)); }
-void mutex_enter_blocking(mutex_t *m) { take(m->impl); }
+void mutex_init(mutex_t *m) { m->impl = calloc(1, sizeof(mdfw_lock_t)); }
+void mutex_enter_blocking(mutex_t *m) { mdfw_lock(m->impl); }
 bool mutex_try_enter(mutex_t *m, uint32_t *owner_out) {
   if (owner_out) *owner_out = 0;
-  return try_take(m->impl);
+  if (mdfw_trylock(m->impl)) {
+    mdfw_spin();
+    return true;
+  }
+  mdfw_idle(MDFW_POLL_LOCK);
+  return mdfw_trylock(m->impl);
 }
-void mutex_exit(mutex_t *m) { release(m->impl); }
+void mutex_exit(mutex_t *m) { mdfw_unlock(m->impl); }
 
 /* ------------------------------------------------------------------ */
 /* Semaphores                                                           */
@@ -228,7 +235,8 @@ void sem_init(semaphore_t *sem, int16_t initial_permits, int16_t max_permits) {
 }
 
 int sem_available(semaphore_t *sem) {
-  if (!has_permit(sem)) mdfw_idle(MDFW_POLL_SEM);
+  if (has_permit(sem)) mdfw_spin();
+  else mdfw_idle(MDFW_POLL_SEM);
   return sem->permits;
 }
 

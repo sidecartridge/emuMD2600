@@ -38,7 +38,9 @@ typedef unsigned int uint;
 #define __scratch_x(group)
 #define __scratch_y(group)
 #define __uninitialized_ram(v) v
+#ifndef __attribute_used__
 #define __attribute_used__ __attribute__((used))
+#endif
 #ifndef __force_inline
 #define __force_inline inline __attribute__((always_inline))
 #endif

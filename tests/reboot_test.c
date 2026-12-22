@@ -34,7 +34,10 @@ static uint64_t s_cycle;
 static void host_log(const char *line) {
   if (getenv("VERBOSE")) fprintf(stderr, "%s\n", line);
 }
+static int s_end_expected, s_ends;
 static void host_end_run(int code, const char *why) {
+  s_ends++;
+  if (code == s_end_expected) return;
   fprintf(stderr, "FAIL the firmware ended the run: %d, %s\n", code, why);
   s_fails++;
 }
@@ -79,7 +82,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "%s: not a plugin\n", argv[1]);
     return 1;
   }
-  const emumd2600_host_t host = {.abi = EMUMD2600_PLUGIN_ABI, .sd_dir = "/tmp", .options = "",
+  emumd2600_host_t host = {.abi = EMUMD2600_PLUGIN_ABI, .sd_dir = "/tmp", .options = "",
                                  .clock_hz = 1182298, .seed = 1, .log = host_log,
                                  .end_run = host_end_run};
 
@@ -98,6 +101,12 @@ int main(int argc, char **argv) {
   s_plugin->power_off();
   CHECK(s_plugin->power_on(&host, s_cycle) == 0);
   expect(1, 4, 0);
+  s_plugin->power_off();
+  /* A panic in a timer's callback right after a reboot ends the run too. */
+  host.options = "panic=1";
+  s_end_expected = EMUMD2600_END_FAULT;
+  CHECK(s_plugin->power_on(&host, s_cycle) == 0);
+  CHECK(s_ends == 1);
   s_plugin->power_off();
   /* Loaded again, as when the ROM is reloaded in a window. */
   dlclose(lib);
