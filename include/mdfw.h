@@ -87,12 +87,14 @@ bool mdfw_rom3_peek(uint32_t *cursor, uint16_t *sample);
 /* Storage                                                              */
 /* ------------------------------------------------------------------ */
 
-/* The RP's 2 MB flash, mapped at XIP_BASE. Erased (0xFF) at the first
+/* The board's 16 MB flash, mapped at XIP_BASE. Erased (0xFF) at the first
  * power-on, kept across cold resets, loaded from a file with
  * -O flash=<file>, and saved to it with -O flash_save=1. flash_range_erase/program (Pico SDK)
  * work on it with the real alignment rules. */
-#define MDFW_FLASH_BYTES (2u * 1024u * 1024u)
+#define MDFW_FLASH_BYTES (16u * 1024u * 1024u)
 extern uint8_t mdfw_flash[MDFW_FLASH_BYTES];
+#define MDFW_FLASH_BOOSTER 0x800000u  /* Booster's code */
+#define MDFW_FLASH_SETTINGS 0xFFF000u /* the global settings Booster keeps */
 
 /* The microSD card: the host folder given with --md-sd (FatFs calls
  * resolve paths inside it, ignoring case like FAT does). */
@@ -106,13 +108,18 @@ const char *mdfw_sd_root(void);
 const char *mdfw_option(const char *key);
 int mdfw_option_int(const char *key, int def);
 
+/* An app that jumps to Booster calls it in a build for a computer: the run
+ * ends there, as Booster is not run. */
+void poweronHostJump(uint32_t stackTop, uint32_t resetHandler) __attribute__((noreturn));
+
 bool mdfw_verbose(void);
 /* To the emulator's log, prefixed with the firmware name. */
 void mdfw_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* The same, only with --md-verbose (what DPRINTF maps to). */
 void mdfw_debug(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
-/* Emulated microseconds since the board was powered on: the 6507's cycles. */
+/* Emulated microseconds since the board's last start, as its timer has them:
+ * the 6507's cycles. */
 uint64_t mdfw_time_us(void);
 
 /* The firmware's variables a run reports, which mdfw makes from mdfw.ini's

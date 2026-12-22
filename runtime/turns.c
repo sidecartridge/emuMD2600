@@ -61,6 +61,7 @@ static pthread_cond_t s_given[3] MDFW_KEEP = {
     PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER};
 static int s_turn MDFW_KEEP = MDFW_CONSOLE;
 static uint64_t s_cycle MDFW_KEEP;
+static uint64_t s_start MDFW_KEEP; /* the board's last start */
 static uint32_t s_hz MDFW_KEEP = 1182298;
 static bool s_every_cycle MDFW_KEEP;
 
@@ -77,13 +78,21 @@ int mdfw_turn_self(void) { return s_self; }
 uint64_t mdfw_cycle(void) { return s_cycle; }
 uint32_t mdfw_clock_hz(void) { return s_hz; }
 
-uint64_t mdfw_time_us(void) {
-  return s_cycle / s_hz * 1000000u + s_cycle % s_hz * 1000000u / s_hz;
-}
+uint64_t mdfw_cycles_up(void) { return s_cycle - s_start; }
 
-uint64_t mdfw_cycle_of_us(uint64_t us) {
-  if (us / 1000000u >= MDFW_NEVER / s_hz) return MDFW_NEVER;
+static uint64_t us_of(uint64_t cycles) {
+  return cycles / s_hz * 1000000u + cycles % s_hz * 1000000u / s_hz;
+}
+uint64_t mdfw_time_us(void) { return us_of(s_cycle - s_start); }
+uint64_t mdfw_powered_us(void) { return us_of(s_cycle); }
+
+static uint64_t cycles_in(uint64_t us) {
+  if (us / 1000000u >= MDFW_NEVER / s_hz - 1u) return MDFW_NEVER;
   return us / 1000000u * s_hz + (us % 1000000u * s_hz + 999999u) / 1000000u;
+}
+uint64_t mdfw_cycle_of_us(uint64_t us) {
+  const uint64_t cycles = cycles_in(us);
+  return cycles < MDFW_NEVER - s_start ? s_start + cycles : MDFW_NEVER;
 }
 
 /* ------------------------------------------------------------------ */
@@ -360,6 +369,7 @@ void mdfw_unlock(mdfw_lock_t *lock) {
 
 void mdfw_turns_power_on(uint32_t clock_hz, bool every_cycle, bool cold) {
   if (cold) s_cycle = 0;
+  s_start = s_cycle;
   if (clock_hz) s_hz = clock_hz;
   s_every_cycle = every_cycle;
 }
@@ -371,7 +381,11 @@ static bool due(const core_t *c) {
 void mdfw_turns_run(void) {
   s_console_reads = 0;
   if (mdfw_runtime_halted()) return;
-  if (!mdfw_runtime_irqs_off() && mdfw_runtime_run_timers(mdfw_time_us())) mdfw_runtime_irq_ran();
+  mdfw_runtime_pins_advance();
+  if (!mdfw_runtime_irqs_off()) {
+    const bool pins = mdfw_runtime_pins_irq();
+    if (mdfw_runtime_run_timers(mdfw_time_us()) || pins) mdfw_runtime_irq_ran();
+  }
   for (unsigned n = 0; n < TURNS_A_CYCLE;) {
     bool any = false;
     for (int i = 0; i < 2; i++) {
@@ -385,8 +399,15 @@ void mdfw_turns_run(void) {
   }
 }
 
+bool mdfw_runtime_irq_due(void) {
+  return mdfw_runtime_timers_next() <= mdfw_time_us() ||
+         mdfw_runtime_pins_next() <= mdfw_powered_us();
+}
+
 uint64_t mdfw_turns_next(void) {
   uint64_t next = mdfw_cycle_of_us(mdfw_runtime_timers_next());
+  const uint64_t button = cycles_in(mdfw_runtime_pins_next());
+  if (button < next) next = button;
   for (int i = 0; i < 2; i++) {
     if (due(&s_core[i])) return s_cycle + 1u; /* TURNS_A_CYCLE stopped it */
     if (s_core[i].live && s_core[i].until < next) next = s_core[i].until;

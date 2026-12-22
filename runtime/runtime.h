@@ -14,7 +14,9 @@
 /* memory.c: ROM4 (the first MDFW_ROM4_WORDS), then ROM3's 64 KB. */
 extern uint16_t mdfw_rom_in_ram[2 * 0x8000];
 
-void mdfw_runtime_reboot(void);
+void mdfw_runtime_reboot(uint32_t delay_ms);
+void mdfw_runtime_reboot_later(void);
+void mdfw_runtime_watchdog_fired(bool by_timer); /* pico.c */
 
 /* The firmware failed: the run ends with this in the report. */
 void mdfw_runtime_fault(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -25,6 +27,7 @@ bool mdfw_runtime_halted(void);
 bool mdfw_runtime_run_timers(uint64_t now_us); /* true if one was due */
 /* multicore.c: an interrupt came; a critical section keeps them off. */
 void mdfw_runtime_irq_ran(void);
+bool mdfw_runtime_irq_due(void); /* turns.c: one would run now */
 bool mdfw_runtime_irqs_off(void);
 uint64_t mdfw_runtime_timers_next(void); /* when the next is due */
 void mdfw_runtime_timers_reset(void);
@@ -41,6 +44,23 @@ void mdfw_runtime_random_seed(uint32_t seed);
 #define MDFW_KEEP __attribute__((section("mdfw_keep")))
 #endif
 void mdfw_runtime_ram_power_on(void);
+void mdfw_runtime_ram_noise(uint32_t seed); /* at a power-on, after it */
+bool mdfw_runtime_ram_incomplete(void);     /* it could not save it all */
+
+void mdfw_runtime_print(const char *text); /* the debug UART */
+
+/* pins.c. Times are in us from power-on, which a reboot does not change. */
+typedef struct {
+  uint8_t on;
+  uint32_t changes;
+} mdfw_led_t;
+extern mdfw_led_t mdfw_leds[2]; /* EMUL, VOL */
+uint64_t mdfw_powered_us(void); /* turns.c */
+void mdfw_runtime_pins_power_on(bool cold);
+void mdfw_runtime_pins_reset(void);
+void mdfw_runtime_pins_advance(void);
+uint64_t mdfw_runtime_pins_next(void); /* when a button changes next */
+bool mdfw_runtime_pins_irq(void);      /* true if a handler was called */
 
 void mdfw_runtime_watchdog_power_on(bool cold);
 void mdfw_runtime_flash_power_on(void);

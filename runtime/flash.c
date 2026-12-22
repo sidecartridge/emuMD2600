@@ -3,22 +3,60 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: flash.c
- * Description: The RP2040's 2 MB of flash as a host array, with the Pico
+ * Description: The board's 16 MB of flash as a host array, with the Pico
  *              SDK's erase/program calls and their real rules: erase sets
  *              whole 4 KB sectors to 0xFF, programming whole 256-byte
  *              pages can only clear bits. Anything else stops the
  *              emulator, as it would misbehave on the real part.
+ *              If it holds no global settings, it gets those Booster
+ *              would have left: this app is the one to boot, and the
+ *              console's TV standard. settings=0 leaves it without.
  */
 
 #include "hardware/flash.h"
 
 #include "pico.h"
 #include "runtime.h"
+#include "turns.h"
 
 /* mdfw_flash itself is in memory.c, with the template's regions marked. */
 static bool s_flash_ready MDFW_KEEP;
 
 static const char *flash_file(void) { return mdfw_option("flash"); }
+
+/* mdfw.ini's uuid. Without one, no app is said to be the one to boot. */
+#ifndef MDFW_UUID
+#define MDFW_UUID ""
+#endif
+
+/* An entry: the key, the value's type, the value as text. */
+#define KEY_BYTES 30
+#define VALUE_BYTES 96
+typedef struct {
+  char key[KEY_BYTES];
+  uint8_t type; /* 0 a number, 1 a text */
+  char value[VALUE_BYTES];
+} setting_t;
+_Static_assert(sizeof(setting_t) == 127, "Booster's settings have 127 bytes each");
+#define MAGIC_KEY "MAGICVERSION"
+#define MAGIC_VALUE "305397761"
+
+static void add_setting(setting_t **at, const char *key, uint8_t type, const char *value) {
+  setting_t *s = (*at)++;
+  memset(s, 0, sizeof(*s));
+  snprintf(s->key, sizeof(s->key), "%s", key);
+  s->type = type;
+  snprintf(s->value, sizeof(s->value), "%s", value);
+}
+
+static void make_settings(void) {
+  setting_t *at = (setting_t *)(mdfw_flash + MDFW_FLASH_SETTINGS);
+  if (!mdfw_option_int("settings", 1) || strncmp(at->key, MAGIC_KEY, KEY_BYTES) == 0) return;
+  memset(at, 0xFF, FLASH_SECTOR_SIZE);
+  add_setting(&at, MAGIC_KEY, 0, MAGIC_VALUE);
+  if (MDFW_UUID[0]) add_setting(&at, "BOOT_FEATURE", 1, MDFW_UUID);
+  add_setting(&at, "TV_STANDARD", 1, mdfw_clock_hz() > 1187000u ? "NTSC" : "PAL");
+}
 
 void mdfw_runtime_flash_power_on(void) {
   if (s_flash_ready) return; /* flash keeps its contents across power-offs */
@@ -32,6 +70,7 @@ void mdfw_runtime_flash_power_on(void) {
       mdfw_debug("flash: %zu bytes from %s\n", n, path);
     }
   }
+  make_settings();
   s_flash_ready = true;
 }
 

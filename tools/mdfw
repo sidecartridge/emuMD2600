@@ -212,7 +212,9 @@ def compile_flags(proj):
     flags = ["-fPIC", "-fvisibility=hidden", "-fshort-enums", "-funsigned-char",
              "-g", "-Wall",
              "-Wno-unused-function", "-Wno-missing-braces",
-             "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"] + proj.cflags
+             "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0",
+             # glibc's own putchar() and vprintf() would replace runtime/stdio.c's.
+             "-U__NO_INLINE__", "-D__NO_INLINE__=1"] + proj.cflags
     # Your shims, then the runtime's (they replace the Pico SDK, FatFs and
     # the templates' debug.h, even where your include folders have their
     # hardware versions), then your include folders (one has your
@@ -233,13 +235,18 @@ def compile_flags(proj):
     flags.append('-DMDFW_NAME="%s"' % proj.name.replace('"', '\\"'))
     if proj.version:
         flags.append('-DMDFW_VERSION="%s"' % proj.version.replace('"', '\\"'))
+    if proj.uuid:
+        flags.append('-DMDFW_UUID="%s"' % proj.uuid)
     # As the Pico SDK's host platform has them: built with the SDK, not
-    # for the RP2040 itself.
+    # for the RP2350 itself.
     flags += ["-DEMUMD=1", "-DPICO_BUILD=1", "-DPICO_ON_DEVICE=0"]
     if proj.wifi:
         # As a Pico W build has them: its board's pins, cyw43_arch on lwIP.
-        flags += ["-DCYW43_WL_GPIO_LED_PIN=0", "-DCYW43_WL_GPIO_SMPS_PIN=1",
-                  "-DCYW43_WL_GPIO_VBUS_PIN=2", "-DPICO_CYW43_SUPPORTED=1",
+        # A board header says which pins of the chip it has.
+        if not proj.board:
+            flags += ["-DCYW43_WL_GPIO_LED_PIN=0", "-DCYW43_WL_GPIO_SMPS_PIN=1",
+                      "-DCYW43_WL_GPIO_VBUS_PIN=2"]
+        flags += ["-DPICO_CYW43_SUPPORTED=1",
                   "-DCYW43_LWIP=1", "-DLIB_PICO_CYW43_ARCH=1",
                   "-D" + WIFI_ARCHES[proj.wifi_arch]]
     if proj.bluetooth:
@@ -534,17 +541,17 @@ INI_TEMPLATE = """\
 [firmware]
 name = {name}
 version = v0.0.0
+; uuid =               ; the app's: the settings then say it is the one to boot
 ; output = build/{slug}.mdfw
 
 [sources]
-; The firmware's logic, plus the glue file. Leave out whatever sets up
-; hardware (PIO, DMA, the SD card driver, clocks, Wi-Fi, main.c): the
-; runtime stands in for it.
+; The firmware, main.c included, plus the glue file. Leave out what drives
+; the bus (romemul.c) and other hardware: the runtime stands in for it.
 files =
     emu/mdfw_app.c
 ;   rp/src/*.c
 exclude =
-;   rp/src/main.c
+;   rp/src/romemul.c
 
 [compile]
 ; Your own stand-ins for hardware-only headers (a constants.h with flash
@@ -638,38 +645,13 @@ BLUETOOTH_INI_SECTION = """
 """
 
 APP_TEMPLATE = """\
-/*
- * mdfw_app.c - {name} for EmuMD: what the firmware's main() does
- * after its hardware set-up, and one pass of its main loop.
- */
+/* mdfw_app.c - {name} as a .mdfw: its own main() runs. */
 #include "mdfw.h"
-#include "pico/stdlib.h"
 
-/* The cartridge image your target/ build embeds, as ST words, e.g.
- * #include "target_firmware.h" */
+extern int main(void);
+static void run(void) { main(); }
 
-static int app_init(void) {
-  /* mdfw_rom4_load(target_firmware, target_firmware_length); */
-  /* commemul_init(); your_protocol_init(mdfw_rom4_base()); ... */
-  mdfw_log("hello from %s", MDFW_NAME);
-  return 0;
-}
-
-static bool app_poll(void) {
-  /* One pass of the main loop; return true if there was work. */
-  return false;
-}
-
-const mdfw_app_t mdfw_app = {
-    .name = MDFW_NAME,
-#ifdef MDFW_VERSION
-    .version = MDFW_VERSION,
-#endif
-    .init = app_init,
-    .poll = app_poll,
-    /* Or, for a main loop that never returns: .main = app_main (see
-     * docs/EMUMD-GUIDE.md) */
-};
+const mdfw_app_t mdfw_app = {.name = MDFW_NAME, .version = MDFW_VERSION, .main = run};
 """
 
 
@@ -708,7 +690,7 @@ def cmd_init(args):
     if made and template:
         print("Next: check mdfw.ini against rp/src/CMakeLists.txt, then: mdfw build")
     elif made:
-        print("Next: list your sources in mdfw.ini, fill in emu/mdfw_app.c, then: mdfw build")
+        print("Next: list your sources in mdfw.ini, then: mdfw build")
     root = git_root(d) or d
     if not (ROOT + os.sep).startswith(root + os.sep):
         print("To pin emuMD2600 in this project (recommended), from %s:\n"

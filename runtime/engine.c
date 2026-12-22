@@ -8,12 +8,10 @@
  *              of romemul.h. It serves the firmware's own memory, read at
  *              each cycle, so what the firmware writes there is what the 6507
  *              reads. It says nothing of the real one's timing.
- *
- *              The pins of the port are here too: gpio_get_all() shows them.
  */
 #include "engine.h"
 
-#include "hardware/gpio.h"
+#include "pico.h"
 #include "runtime.h"
 #include "turns.h"
 
@@ -26,16 +24,8 @@
 typedef uint8_t RomemulEntry;
 #endif
 
-/* The board's pins, unless its header says otherwise. */
-#ifndef ADDR_GPIO_BASE
-#define ADDR_GPIO_BASE 6 /* A0 */
-#endif
-#ifndef CE_GPIO
-#define CE_GPIO 30 /* A12 */
-#endif
 #define OFFSET_MASK (ROMEMUL_ROM_SIZE - 1u)
 #define CE 0x1000u
-#define BUS_PINS ((OFFSET_MASK << ADDR_GPIO_BASE) | (1u << CE_GPIO))
 
 /* The state machines left beside the one that serves, and what each one's
  * FIFO holds: an event beyond that is lost, as `push noblock` loses it. */
@@ -55,12 +45,18 @@ typedef struct {
 static const RomemulEntry *s_rom; /* what it serves; NULL: not started */
 static watch_t s_watch[WATCHERS];
 static uint16_t s_addr; /* the port: A0-A12 */
+static uint8_t s_data;
 
 void mdfw_engine_reset(void) {
   s_rom = NULL;
   memset(s_watch, 0, sizeof(s_watch));
   s_addr = 0;
+  s_data = 0;
 }
+
+uint16_t mdfw_engine_addr(void) { return s_addr; }
+uint8_t mdfw_engine_data(void) { return s_data; }
+void mdfw_engine_set_data(uint8_t data) { s_data = data; }
 
 bool mdfw_engine_live(void) { return s_rom != NULL; }
 
@@ -119,32 +115,4 @@ uint32_t romemul_watchTake(int watchSm) {
   const uint32_t events = w->events;
   w->events = 0;
   return events;
-}
-
-/* ------------------------------------------------------------------ */
-/* The pins                                                             */
-/* ------------------------------------------------------------------ */
-
-/* What the pins off the port read: high, unless something says otherwise. */
-uint32_t mdfw_gpio_inputs = 0xffffffffu;
-
-static uint32_t pins(void) {
-  return (mdfw_gpio_inputs & ~BUS_PINS) |
-         (uint32_t)(s_addr & OFFSET_MASK) << ADDR_GPIO_BASE |
-         (s_addr & CE ? 1u << CE_GPIO : 0u);
-}
-
-uint32_t gpio_get_all(void) {
-  mdfw_idle(MDFW_POLL_BUS);
-  return pins();
-}
-
-bool gpio_get(uint gpio) {
-  if (gpio > 31) { /* the RP2350B's upper pins: nothing says what they read */
-    mdfw_idle(MDFW_POLL_PINS);
-    return true;
-  }
-  const uint32_t bit = 1u << gpio;
-  mdfw_idle(bit & BUS_PINS ? MDFW_POLL_BUS : MDFW_POLL_PINS);
-  return (pins() & bit) != 0;
 }

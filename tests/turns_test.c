@@ -384,9 +384,11 @@ static void check_rest(void) {
 
   s_boots = 0;
   start(fw_reboot, "");
-  const uint64_t before = mdfw_time_us();
-  run_us(300);
-  CHECK(s_boots == 3 && s_step == 3 && mdfw_time_us() > before);
+  const uint64_t before = s_bus_cycle;
+  while (s_step != 3 && s_bus_cycle < before + 100000) console_cycle(0x80, 0, 0);
+  CHECK(s_boots == 3 && s_step == 3 && mdfw_time_us() < 20);
+  /* Twice 50 us, and 8 ms with nothing served. */
+  CHECK(s_bus_cycle - before > 18900 && s_bus_cycle - before < 19100);
   CHECK(s_rand[0] != s_rand[1] && s_rand[1] != s_rand[2]);
   stop();
 

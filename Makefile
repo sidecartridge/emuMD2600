@@ -3,13 +3,16 @@
 # Copyright (C) 2026 GOODDATA LABS SL
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-#   make check     everything: the runtime's tests, the example's build and the
-#                  runs in Stella (needs make stella first)
+#   make check     everything: the runtime's tests and the runs in Stella
+#                  (needs make stella first)
 #   make check-linux  the same in a Linux container (Docker), Stella included
 #   make stella    emuMD2600's Stella (~/.cache/emumd2600)
 #   make           build the example firmware (examples/hello)
 #   make test      the runtime's self-test, Bluetooth's and the reboot test
 #   make test-run  mdfw run with no window: plain ROMs, and the bus of a .mdfw
+#   make test-hello  the example: its pictures, buttons, restart, and the build
+#                  that must fail
+#   make test-template  md2600-template's own app starts and serves
 #   make test-private  private-firmware's firmware and its test ROMs, in Stella
 #   make test-bluetooth  Bluetooth's alone (scripted controllers)
 #   make test-reboot     fresh RAM at a reboot, in a .mdfw as loaded
@@ -22,15 +25,22 @@ TEST_CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
 	-Iruntime/shim -Iinclude -Iruntime -Itests
 
 .PHONY: all example check check-linux test test-run test-bluetooth test-reboot \
-	test-wifi test-private stella clean
+	test-wifi test-private test-hello test-template stella clean
 all: example
 
-check: test example test-run test-private
+check: test test-run test-hello test-private test-template
 	@echo "check: everything passes"
 
 test-run:
 	python3 tests/run_test.py
 	python3 tests/plugin_test.py
+
+test-hello:
+	python3 tests/hello_test.py
+
+# Skipped without the template's checkout.
+test-template:
+	python3 tests/md2600-template/template_test.py
 
 # Skipped without private-firmware's checkout or the Atari 2600 toolkit.
 test-private:
@@ -64,6 +74,12 @@ build/main_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
 	@mkdir -p build
 	$(CC) $(TEST_CFLAGS) runtime/*.c tests/main_test.c -lpthread -o $@
 
+build/board_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
+		include/*.h tests/console.h tests/board_test.c
+	@mkdir -p build
+	$(CC) $(TEST_CFLAGS) -DMDFW_UUID='"01234567-89ab-4cde-8f01-23456789abcd"' runtime/*.c \
+		tests/board_test.c -lpthread -o $@
+
 build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
 		runtime/bluepad32/*.c runtime/bluepad32/shim/*.h runtime/bluepad32/shim/*/*.h \
 		include/*.h tests/console.h tests/bluepad32_test.c
@@ -72,12 +88,14 @@ build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.
 		tests/bluepad32_test.c -lpthread -o $@
 
 # These two wait 10 s for a core that never stops: beside the others.
-test: build/turns_test build/runtime_test build/main_test build/bluepad32_test test-reboot
+test: build/turns_test build/runtime_test build/main_test build/board_test \
+		build/bluepad32_test test-reboot
 	rm -rf build/test-sd build/test-pads
 	build/turns_test stuck & a=$$!; build/turns_test printing & b=$$!; \
 		build/turns_test && wait $$a && wait $$b
 	build/runtime_test build/test-sd
 	build/main_test
+	build/board_test
 	build/bluepad32_test build/test-pads
 
 test-bluetooth: build/bluepad32_test
@@ -104,5 +122,5 @@ stella:
 	stella/build-stella.sh
 
 clean:
-	rm -rf build/runtime_test build/main_test build/bluepad32_test build/wifi_test \
+	rm -rf build/runtime_test build/main_test build/board_test build/bluepad32_test build/wifi_test \
 		build/test-sd build/test-pads examples/*/build

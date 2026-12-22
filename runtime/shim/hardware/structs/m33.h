@@ -10,4 +10,7 @@ typedef struct {
 } mdfw_m33_hw_t;
 mdfw_m33_hw_t *mdfw_m33_hw(void);
 #define m33_hw mdfw_m33_hw()
+/* The counter always runs here. */
+#define M33_DEMCR_TRCENA_BITS 0x01000000u
+#define M33_DWT_CTRL_CYCCNTENA_BITS 0x00000001u
 #endif

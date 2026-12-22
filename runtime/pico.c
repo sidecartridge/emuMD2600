@@ -48,7 +48,7 @@ mdfw_timer_hw_t *mdfw_timer_hw(void) {
 static mdfw_m33_hw_t s_m33_hw;
 mdfw_m33_hw_t *mdfw_m33_hw(void) {
   mdfw_clock_read();
-  const uint64_t c = mdfw_cycle(), hz = mdfw_clock_hz(), sys = clock_get_hz(clk_sys);
+  const uint64_t c = mdfw_cycles_up(), hz = mdfw_clock_hz(), sys = clock_get_hz(clk_sys);
   s_m33_hw.dwt_cyccnt = (uint32_t)(c / hz * sys + c % hz * sys / hz);
   return &s_m33_hw;
 }
@@ -107,24 +107,26 @@ uint32_t clock_get_hz(enum clock_index clk_index) {
 /* Its scratch registers survive a reboot (MDFW_KEEP), not a power cycle. */
 static watchdog_hw_t s_watchdog MDFW_KEEP;
 watchdog_hw_t *watchdog_hw = &s_watchdog;
-static bool s_watchdog_rebooted MDFW_KEEP;
+#define REASON_TIMER 1u
+#define REASON_FORCE 2u
 
 void watchdog_reboot(uint32_t pc, uint32_t sp, uint32_t delay_ms) {
-  (void)pc;
   (void)sp;
-  (void)delay_ms;
-  s_watchdog_rebooted = true;
-  mdfw_runtime_reboot();
-  if (mdfw_turn_self() != MDFW_CONSOLE) mdfw_wait_forever();
+  if (pc) mdfw_log("watchdog_reboot(0x%x): a start at an address is not modelled, the app starts", (unsigned)pc);
+  s_watchdog.scratch[4] = 0; /* as the SDK does: it tells the boot ROM where to start */
+  mdfw_runtime_reboot(delay_ms);
 }
+void watchdog_update(void) { mdfw_runtime_reboot_later(); }
 
-bool watchdog_caused_reboot(void) { return s_watchdog_rebooted; }
+void mdfw_runtime_watchdog_fired(bool by_timer) {
+  s_watchdog.reason = by_timer ? REASON_TIMER : REASON_FORCE;
+}
+bool watchdog_caused_reboot(void) { return s_watchdog.reason != 0; }
 
 /* A power cycle, rather than the reboot that follows watchdog_reboot. */
 void mdfw_runtime_watchdog_power_on(bool cold) {
   if (!cold) return;
   memset(&s_watchdog, 0, sizeof(s_watchdog));
-  s_watchdog_rebooted = false;
 }
 
 void pico_get_unique_board_id(pico_unique_board_id_t *id_out) {

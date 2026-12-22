@@ -1,26 +1,19 @@
-# hello: the EmuMD example firmware.
-# Copyright (C) 2026 Neil Rackett
+# hello: the example firmware.
+# Copyright (C) 2026 GOODDATA LABS SL
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-#   make          build build/hello.mdfw
-#   make run      run it in Hatari (mdfw hatari first; pass TOS=/path/to/tos.img)
-#   make cart     rebuild cart/cart_image.h from cart/cart.s (needs stcmd)
+#   make        build build/hello.mdfw
+#   make run    run it in Stella, PAL (make run TV=ntsc for NTSC)
 
 MDFW := ../../tools/mdfw
-TOS ?=
+TV := pal
 
-.PHONY: all run cart clean
+.PHONY: all run clean
 all:
 	$(MDFW) build
 
-run:
-	$(MDFW) run $(if $(TOS),--tos $(TOS))
-
-cart:
-	STCMD_NO_TTY=1 ST_WORKING_FOLDER=$(CURDIR) stcmd vasm -Faout -quiet -m68000 -devpac cart/cart.s -o cart/cart.o
-	STCMD_NO_TTY=1 ST_WORKING_FOLDER=$(CURDIR) stcmd vlink -brawbin1 cart/cart.o -o cart/cart.bin
-	$(MDFW) cart cart/cart.bin -o cart/cart_image.h
-	rm -f cart/cart.o
+run: all
+	$(MDFW) run --tv $(TV) build/hello.mdfw
 
 clean:
-	rm -rf build cart/cart.bin
+	rm -rf build

@@ -13,6 +13,10 @@
  *              watchdog's scratch registers, the runtime's clock and its
  *              locks).
  *
+ *              __uninitialized_ram is kept too, as the real one keeps it
+ *              through a watchdog's reboot. After a power-on it holds noise
+ *              (from the run's seed), never zeros.
+ *
  *              Only in a .mdfw, loaded as Hatari loads it. A test built
  *              as one program has its own variables in the same image,
  *              and they would be put back with the firmware's.
@@ -35,7 +39,7 @@
 #include "mdfw.h"
 #include "runtime.h"
 
-#define MAX_RANGES 16
+#define MAX_RANGES 64
 
 typedef struct {
   uint8_t *at;
@@ -54,12 +58,17 @@ typedef struct {
   uint8_t *at, *end;
 } span_t;
 
-#define MAX_SKIPS 3
+#define MAX_SKIPS 8
 static span_t s_skip[MAX_SKIPS];
 static int s_nskip;
+/* Some of it did not fit: nothing can be trusted after a reboot. */
+static bool s_incomplete MDFW_KEEP;
+bool mdfw_runtime_ram_incomplete(void) { return s_incomplete; }
 
 static void skip(uint8_t *at, uint8_t *end) {
-  if (at && end > at && s_nskip < MAX_SKIPS) s_skip[s_nskip++] = (span_t){at, end};
+  if (!at || end <= at) return;
+  if (s_nskip == MAX_SKIPS) s_incomplete = true;
+  else s_skip[s_nskip++] = (span_t){at, end};
 }
 
 /* Adds [at, end) less whatever overlaps it in s_skip. */
@@ -72,7 +81,7 @@ static void add(uint8_t *at, uint8_t *end) {
     return;
   }
   if (s_count == MAX_RANGES) {
-    mdfw_log("ram: too many pieces; a reboot keeps some variables");
+    s_incomplete = true;
     return;
   }
   s_ranges[s_count++] = (range_t){at, (size_t)(end - at), NULL};
@@ -80,9 +89,18 @@ static void add(uint8_t *at, uint8_t *end) {
 
 #ifdef __APPLE__
 
+/* __uninitialized_ram (pico.h). */
+static span_t uninitialized(void) {
+  Dl_info info;
+  unsigned long len = 0;
+  if (!dladdr((const void *)&mdfw_runtime_ram_power_on, &info)) return (span_t){NULL, NULL};
+  uint8_t *at = getsectiondata(info.dli_fbase, "__DATA", "__mdfw_uninit", &len);
+  return (span_t){at, at + len};
+}
+
 /* The .mdfw's __data, __bss and __common, but not its thread-locals
  * (__thread_*), which belong to each thread rather than to the image, nor
- * __mdfw_keep, a section of its own. */
+ * __mdfw_keep and __mdfw_uninit, sections of their own. */
 static void find_ranges(void) {
   Dl_info info;
   if (!dladdr((const void *)&mdfw_runtime_ram_power_on, &info)) return;
@@ -103,6 +121,13 @@ static void find_ranges(void) {
 
 extern char __start_mdfw_keep[] __attribute__((weak, visibility("hidden")));
 extern char __stop_mdfw_keep[] __attribute__((weak, visibility("hidden")));
+extern char __start_mdfw_uninit[] __attribute__((weak, visibility("hidden")));
+extern char __stop_mdfw_uninit[] __attribute__((weak, visibility("hidden")));
+
+/* __uninitialized_ram (pico.h). */
+static span_t uninitialized(void) {
+  return (span_t){(uint8_t *)__start_mdfw_uninit, (uint8_t *)__stop_mdfw_uninit};
+}
 
 typedef struct {
   uintptr_t self;
@@ -133,6 +158,7 @@ static void find_ranges(void) {
   dl_iterate_phdr(find_image, &f);
   if (!f.found || f.exe) return;
   skip((uint8_t *)__start_mdfw_keep, (uint8_t *)__stop_mdfw_keep);
+  skip((uint8_t *)__start_mdfw_uninit, (uint8_t *)__stop_mdfw_uninit);
   for (int i = 0; i < f.info.dlpi_phnum; i++) {
     const ElfW(Phdr) *p = &f.info.dlpi_phdr[i];
     if (p->p_type == PT_GNU_RELRO) {
@@ -151,6 +177,17 @@ static void find_ranges(void) {
 
 #endif
 
+void mdfw_runtime_ram_noise(uint32_t seed) {
+  const span_t s = uninitialized();
+  uint32_t x = seed * 2654435769u | 1u; /* xorshift */
+  for (uint8_t *at = s.at; at < s.end; at++) {
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *at = (uint8_t)(x >> 24);
+  }
+}
+
 void mdfw_runtime_ram_power_on(void) {
   if (s_saved) {
     for (int i = 0; i < s_count; i++) {
@@ -166,7 +203,7 @@ void mdfw_runtime_ram_power_on(void) {
   for (int i = 0; i < s_count; i++) {
     s_ranges[i].saved = malloc(s_ranges[i].len);
     if (!s_ranges[i].saved) {
-      mdfw_log("ram: out of memory; a reboot keeps some variables");
+      s_incomplete = true;
       s_count = i;
       break;
     }

@@ -37,7 +37,12 @@ typedef unsigned int uint;
 #define __in_flash(group)
 #define __scratch_x(group)
 #define __scratch_y(group)
-#define __uninitialized_ram(v) v
+/* Kept through a reboot, and noise after a power-on (runtime/ram.c). */
+#ifdef __APPLE__
+#define __uninitialized_ram(v) __attribute__((section("__DATA,__mdfw_uninit"))) v
+#else
+#define __uninitialized_ram(v) __attribute__((section("mdfw_uninit"))) v
+#endif
 #ifndef __attribute_used__
 #define __attribute_used__ __attribute__((used))
 #endif
@@ -91,8 +96,9 @@ static inline int32_t __mul_instruction(int32_t a, int32_t b) {
 
 /* Interrupts: ROM3 "interrupts" run synchronously on the emulator's thread,
  * so masking them has nothing to do. */
-static inline uint32_t save_and_disable_interrupts(void) { return 0; }
-static inline void restore_interrupts(uint32_t status) { (void)status; }
+/* Core 0's: the interrupts modelled are its own (runtime/multicore.c). */
+uint32_t save_and_disable_interrupts(void);
+void restore_interrupts(uint32_t status);
 typedef void (*irq_handler_t)(void);
 
 /* Which "core" is running: 0 on the emulator's thread, 1 on core 1's. */

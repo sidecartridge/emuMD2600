@@ -23,6 +23,8 @@
 /* ---- The clock: the 6507's cycles since the board was powered on ---- */
 
 uint64_t mdfw_cycle(void);
+/* The board's own timer: from its last start, power-on or reboot. */
+uint64_t mdfw_cycles_up(void);
 uint32_t mdfw_clock_hz(void);
 uint64_t mdfw_cycle_of_us(uint64_t us); /* the first with that time reached */
 

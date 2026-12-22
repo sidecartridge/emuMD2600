@@ -41,8 +41,21 @@ void mdfw_wfe(void) {
 /* The timers' interrupts, core 0's. A core that waits in a critical section
  * has them off, and they come after it. */
 static unsigned s_irqs, s_irqs_off[2];
+static bool s_masked; /* save_and_disable_interrupts() on core 0 */
 
-bool mdfw_runtime_irqs_off(void) { return s_irqs_off[0] || s_irqs_off[1]; }
+static void irqs_back(void);
+bool mdfw_runtime_irqs_off(void) { return s_masked || s_irqs_off[0] || s_irqs_off[1]; }
+uint32_t save_and_disable_interrupts(void) {
+  if (get_core_num() != 0) return 0;
+  const uint32_t before = s_masked;
+  s_masked = true;
+  return before;
+}
+void restore_interrupts(uint32_t status) {
+  if (get_core_num() != 0) return;
+  s_masked = status != 0;
+  irqs_back();
+}
 void mdfw_runtime_irq_ran(void) {
   s_irqs++;
   s_event[0] = true;
@@ -51,7 +64,22 @@ void mdfw_runtime_irq_ran(void) {
 static bool irq_since(void *before) { return s_irqs != *(unsigned *)before; }
 void mdfw_wfi(void) {
   unsigned before = s_irqs;
+  /* It also ends for an interrupt that is masked, whose handler the real one
+   * calls once they are on again; here it is called at once. */
+  const bool masked = s_masked;
+  if (get_core_num() == 0) s_masked = false;
   mdfw_wait(irq_since, &before, deadline(1000));
+  if (get_core_num() == 0) s_masked = masked;
+}
+
+/* They are on again: one that waited comes now, before the core goes on. */
+static bool never(void *arg) {
+  (void)arg;
+  return false;
+}
+static void irqs_back(void) {
+  if (mdfw_turn_self() == MDFW_CONSOLE || mdfw_runtime_irqs_off() || !mdfw_runtime_irq_due()) return;
+  mdfw_wait(never, NULL, mdfw_cycle() + 1u);
 }
 
 static void irqs_off(void) { s_irqs_off[get_core_num()]++; }
@@ -146,6 +174,7 @@ void multicore_reset_core1(void) {
 void mdfw_runtime_multicore_stop(void) {
   multicore_reset_core1();
   s_irqs_off[0] = 0;
+  s_masked = false;
   memset(s_fifo, 0, sizeof(s_fifo));
 }
 
@@ -190,6 +219,7 @@ void spin_unlock(spin_lock_t *lock, uint32_t saved_irq) {
   (void)saved_irq;
   irqs_on();
   spin_unlock_unsafe(lock);
+  irqs_back();
 }
 
 void critical_section_init(critical_section_t *cs) { cs->impl = calloc(1, sizeof(mdfw_lock_t)); }
@@ -204,6 +234,7 @@ void critical_section_enter_blocking(critical_section_t *cs) {
 void critical_section_exit(critical_section_t *cs) {
   irqs_on();
   mdfw_unlock(cs->impl);
+  irqs_back();
 }
 void critical_section_deinit(critical_section_t *cs) {
   free(cs->impl);
