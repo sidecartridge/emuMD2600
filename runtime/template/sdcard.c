@@ -45,7 +45,11 @@ void sdcard_getInfo(FATFS *fsPtr, uint32_t *totalSizeMb, uint32_t *freeSpaceMb) 
   (void)fsPtr;
   DWORD free_clusters = 0;
   FATFS *fs = NULL;
-  f_getfree("0:", &free_clusters, &fs);
+  if (f_getfree("0:", &free_clusters, &fs) != FR_OK) { /* no card */
+    if (totalSizeMb) *totalSizeMb = 0;
+    if (freeSpaceMb) *freeSpaceMb = 0;
+    return;
+  }
   const uint64_t cluster = (uint64_t)fs->csize * NUM_BYTES_PER_SECTOR;
   if (totalSizeMb) *totalSizeMb = (uint32_t)((fs->n_fatent - 2u) * cluster / SDCARD_MEGABYTE);
   if (freeSpaceMb) *freeSpaceMb = (uint32_t)(free_clusters * cluster / SDCARD_MEGABYTE);

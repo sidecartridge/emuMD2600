@@ -1,7 +1,8 @@
 # Assembles the 2600 program with DASM. hello_rom.h is committed, so this is
 # needed only after changing it: make DASM="vcs2600 dasm" uses the Atari 2600
-# toolkit's container.
+# toolkit's container, at this version.
 DASM ?= dasm
+export VCS2600_IMAGE_TAG := 1.0.0
 
 hello_rom.h: hello.asm header.py
 	$(DASM) hello.asm -f3 -DNTSC=0 -opal.bin

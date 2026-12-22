@@ -248,8 +248,8 @@ static void boot(const emumd2600_host_t *host, bool cold) {
   mdfw_runtime_ram_power_on(); /* first, before anything is set */
   s_host = host;
   snprintf(s_options, sizeof(s_options), "%s", host->options ? host->options : "");
-  snprintf(s_sd_root, sizeof(s_sd_root), "%s", host->sd_dir ? host->sd_dir : ".");
-  /* No trailing slash: firmware paths start with one. */
+  snprintf(s_sd_root, sizeof(s_sd_root), "%s", host->sd_dir ? host->sd_dir : "");
+  /* No folder is no card. No trailing slash: firmware paths start with one. */
   size_t n = strlen(s_sd_root);
   while (n > 1 && s_sd_root[n - 1] == '/') s_sd_root[--n] = 0;
 

@@ -4,7 +4,7 @@
  *
  * File: fatfs.c
  * Description: FatFs (shim/ff.h) on a host folder: the microSD card given
- *              with --md-sd. Paths ignore case, as on FAT, so a firmware
+ *              with --sd, or no card without it. Paths ignore case, as on FAT, so a firmware
  *              opening /ROTT/HUNTBGIN.WAD finds rott/huntbgin.wad; a
  *              leading "0:" is dropped; relative paths use f_chdir's
  *              folder.
@@ -75,6 +75,7 @@ static FRESULT card_path(const TCHAR *path, char *out, size_t outlen) {
 static FRESULT host_path(const TCHAR *path, char *out, size_t outlen,
                          bool may_be_new) {
   char card[1024];
+  if (!*mdfw_sd_root()) return FR_NOT_READY;
   FRESULT fr = card_path(path, card, sizeof(card));
   if (fr != FR_OK) return fr;
   snprintf(out, outlen, "%s", mdfw_sd_root());
@@ -384,7 +385,7 @@ FRESULT f_chdir(const TCHAR *path) {
   FRESULT fr = card_path(path, card, sizeof(card));
   if (fr != FR_OK) return fr;
   fr = host_path(card, host, sizeof(host), false);
-  if (fr != FR_OK) return FR_NO_PATH;
+  if (fr != FR_OK) return fr == FR_NOT_READY ? fr : FR_NO_PATH;
   struct stat st;
   if (stat(host, &st) != 0 || !S_ISDIR(st.st_mode)) return FR_NO_PATH;
   snprintf(s_cwd, sizeof(s_cwd), "%s", card);
@@ -404,7 +405,8 @@ FRESULT f_getcwd(TCHAR *buff, UINT len) {
 /* A pretend 32 GB card, half free. */
 FRESULT f_mount(FATFS *fs, const TCHAR *path, BYTE opt) {
   (void)path;
-  (void)opt;
+  /* Mounted later, the first use of the card says that it is not there. */
+  if (fs && opt == 1 && !*mdfw_sd_root()) return FR_NOT_READY;
   if (fs) {
     memset(fs, 0, sizeof(*fs));
     fs->fs_type = FS_FAT32;
@@ -417,6 +419,7 @@ FRESULT f_mount(FATFS *fs, const TCHAR *path, BYTE opt) {
 
 FRESULT f_getfree(const TCHAR *path, DWORD *nclst, FATFS **fatfs) {
   static FATFS fs;
+  if (!*mdfw_sd_root()) return FR_NOT_READY;
   f_mount(&fs, path, 0);
   if (nclst) *nclst = fs.free_clst;
   if (fatfs) *fatfs = &fs;
@@ -425,6 +428,7 @@ FRESULT f_getfree(const TCHAR *path, DWORD *nclst, FATFS **fatfs) {
 
 FRESULT f_getlabel(const TCHAR *path, TCHAR *label, DWORD *vsn) {
   (void)path;
+  if (!*mdfw_sd_root()) return FR_NOT_READY;
   if (label) strcpy(label, "EMUMD");
   if (vsn) *vsn = 0x4d44454du;
   return FR_OK;

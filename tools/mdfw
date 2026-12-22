@@ -11,7 +11,8 @@ From EmuMD's tools/mdfw (github.com/neilrackett/emumd at b2d60ff).
 
   mdfw init [DIR]          add mdfw.ini and emu/mdfw_app.c to a firmware
   mdfw build               build the .mdfw that mdfw.ini describes
-  mdfw run FILE            run a ROM file or a .mdfw in Stella (docs/GUIDE.md)
+  mdfw run [FILE]          run a ROM file or a .mdfw in Stella (docs/GUIDE.md);
+                           with no FILE, build mdfw.ini's and run it
   mdfw info FILE.mdfw      say what a .mdfw is
   mdfw cart IMAGE          turn a cartridge image into a C array
   mdfw stella              build emuMD2600's Stella
@@ -782,8 +783,13 @@ def warn_if_stale(stella):
 
 
 def cmd_run(args):
-    proj = Project(args.file or "mdfw.ini") if args.file or os.path.exists("mdfw.ini") else None
-    rom = os.path.abspath(args.rom)
+    if args.rom:
+        proj = (Project(args.file or "mdfw.ini") if args.file or os.path.exists("mdfw.ini")
+                else None)
+        rom = os.path.abspath(args.rom)
+    else:
+        proj = project_from(args)
+        rom = build(proj)
     tv = args.tv or (proj.get("run", "tv") if proj else "")
     if tv not in ("pal", "ntsc"):
         fail("which TV? Say --tv pal or --tv ntsc")
@@ -810,6 +816,10 @@ def cmd_run(args):
         if os.path.exists(args.report):
             os.remove(args.report)
         cmd += ["-report", os.path.abspath(args.report)]
+    if args.record is not None:
+        if os.path.exists(args.record):
+            os.remove(args.record)
+        cmd += ["-record", os.path.abspath(args.record)]
     if args.script is not None:
         cmd += ["-script", os.path.abspath(args.script)]
     sd = os.path.abspath(args.sd) if args.sd else (
@@ -853,6 +863,8 @@ def cmd_run(args):
         log.close()
     if tmp:
         shutil.rmtree(tmp, ignore_errors=True)
+    if args.record and (rc < 0 or timed_out.is_set()) and os.path.exists(args.record):
+        sys.stderr.write("mdfw: Stella was stopped, so %s is unfinished\n" % args.record)
     if timed_out.is_set():
         sys.stderr.write("mdfw: stopped after %g seconds\n" % args.timeout)
         sys.exit(TIMED_OUT)
@@ -1037,7 +1049,8 @@ def main():
     p.set_defaults(func=cmd_build)
 
     p = sub.add_parser("run", help="run a ROM file or a .mdfw in Stella")
-    p.add_argument("rom", help="ROM file or .mdfw")
+    p.add_argument("rom", nargs="?",
+                   help="ROM file or .mdfw; without one, mdfw.ini's, built first")
     p.add_argument("-f", "--file", help="the project file (default: ./mdfw.ini, if any)")
     p.add_argument("--tv", choices=["pal", "ntsc"], help="the console's TV standard")
     p.add_argument("--stella", help="the Stella to use")
@@ -1048,6 +1061,7 @@ def main():
                    help="with --headless: save the last frame as a PNG")
     p.add_argument("--report", metavar="FILE",
                    help="with --headless: save what happened, as JSON")
+    p.add_argument("--record", metavar="AVI", help="record video and sound")
     p.add_argument("--script", metavar="FILE",
                    help="with --headless: what is pressed, and when (docs/GUIDE.md)")
     p.add_argument("--sd", help="for a .mdfw: folder standing in for the microSD card")

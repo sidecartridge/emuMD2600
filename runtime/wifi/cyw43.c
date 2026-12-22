@@ -400,6 +400,17 @@ void cyw43_arch_enable_ap_mode(const char *ssid, const char *password, uint32_t 
   cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, true, s_country);
 }
 
+void cyw43_wifi_ap_get_max_stas(cyw43_t *self, int *max_stas) {
+  (void)self;
+  *max_stas = 10; /* the CYW43439's */
+}
+
+void cyw43_wifi_ap_get_stas(cyw43_t *self, int *num_stas, uint8_t *macs) {
+  (void)self;
+  (void)macs;
+  *num_stas = 0;
+}
+
 void cyw43_arch_disable_ap_mode(void) {
   cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, s_country);
 }

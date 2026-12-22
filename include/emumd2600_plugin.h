@@ -44,7 +44,7 @@ extern "C" {
 /* What the emulator gives the firmware at power-on. */
 typedef struct {
   uint32_t abi;        /* EMUMD2600_PLUGIN_ABI */
-  const char *sd_dir;  /* host folder standing in for the microSD card, or NULL */
+  const char *sd_dir;  /* host folder standing in for the microSD card; NULL: no card */
   const char *options; /* the user's key=value options, one per line */
   int verbose;         /* show the firmware's debug output */
   uint32_t clock_hz;   /* the 6507's: 1182298 for PAL, 1193182 for NTSC */
