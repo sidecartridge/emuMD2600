@@ -118,6 +118,9 @@ bool cyw43_wifi_scan_active(cyw43_t *self);
 int cyw43_wifi_get_mac(cyw43_t *self, int itf, uint8_t mac[6]);
 int cyw43_wifi_get_bssid(cyw43_t *self, uint8_t bssid[6]);
 int cyw43_wifi_get_rssi(cyw43_t *self, int32_t *rssi);
+/* Nothing can join the access point: always 0 stations. */
+void cyw43_wifi_ap_get_max_stas(cyw43_t *self, int *max_stas);
+void cyw43_wifi_ap_get_stas(cyw43_t *self, int *num_stas, uint8_t *macs);
 int cyw43_wifi_pm(cyw43_t *self, uint32_t pm);
 int cyw43_wifi_get_pm(cyw43_t *self, uint32_t *pm);
 /* A whole Ethernet frame (`buf` is a struct pbuf * when is_pbuf). */

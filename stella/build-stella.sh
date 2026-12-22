@@ -25,7 +25,7 @@ CACHE=${EMUMD2600_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/emumd2600}
 # once it is public.
 STELLA_GIT=${STELLA_GIT:-git@github.com:sidecartridge/stella.git}
 # The fork's emumd2600 branch, as this version of emuMD2600 was made for.
-STELLA_COMMIT=${STELLA_COMMIT:-14d1dfde5649d5c30666bae58b8bc51790fe43d7}
+STELLA_COMMIT=${STELLA_COMMIT:-5411f9d2861fb8c7d1ed9cec11aa5fbb8c0bec3d}
 # Where mdfw looks for it too (STELLA_SRC in tools/mdfw).
 SRC=${1:-$CACHE/stella-forks/${STELLA_COMMIT:0:12}}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}

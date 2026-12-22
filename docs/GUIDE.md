@@ -44,7 +44,8 @@ then resetting it, which a board on the bus would notice.
 `--headless` opens no window and no sound device, does not follow real time,
 ignores your Stella settings and uses a fixed random seed, so the same run
 gives the same picture. `--log FILE` keeps what Stella says, and `--timeout N`
-stops it after N seconds. Anything after `--` goes to Stella as it is:
+stops it after N seconds. With no file named, `mdfw run` builds what `mdfw.ini`
+says and runs that. Anything after `--` goes to Stella as it is:
 `-- -resetat 20`, for one, switches the console off and on after frame 20.
 
 | Exit status | |
@@ -52,7 +53,7 @@ stops it after N seconds. Anything after `--` goes to Stella as it is:
 | 0 | every frame was run |
 | 1, 2 | `mdfw` or Stella could not start: read the message |
 | 3 | the ROM is missing or is not one, or the script has a line that cannot be read |
-| 4 | the picture or the report could not be saved |
+| 4 | the picture, the report or the recording could not be saved |
 | 5 | told to quit before the last frame |
 | 6 | the emulation stopped by itself |
 | 10 | a `.mdfw`'s board jumped to Booster |
@@ -69,6 +70,13 @@ the caller to decide.
 status and why the run ended, the scanlines of each frame (the first one is
 short: the ROM had not started its picture), the console's 128 bytes of RAM
 from `$80`, and what the board said if it ended the run.
+
+`--record FILE.avi`, with a window or without one, films the run: every frame as
+a PNG and the TIA's sound, both exact, in an AVI that ends at 2 GB. `ffmpeg` and
+the players made with it read it; QuickTime does not, so to share one:
+`ffmpeg -i FILE.avi -pix_fmt yuv420p film.mp4`. Each frame lasts the same: a
+program whose frames differ in length plays with their average. A film whose run
+crashed or had a `--timeout` is unfinished.
 
 ### A script of what is pressed
 
@@ -126,7 +134,7 @@ tools/mdfw run --tv pal --headless --frames 300 -O select=1000,2000 -O up=3000 \
 | Option | |
 | --- | --- |
 | `-O KEY=VALUE` | an option of the `.mdfw`'s own; repeat it for more |
-| `--sd DIR` | the folder that is its microSD card |
+| `--sd DIR` | the folder that is its microSD card; without it there is no card |
 | `-V` | show its debug output |
 
 These options are the runtime's:
@@ -184,6 +192,23 @@ it serves, for up to 2 seconds, and then the 6507 starts.
 the console, so a program that is still reading the cartridge runs wild, as it
 would there. The example leaves the cartridge first, and
 `examples/hello/mdfw-fails.ini` builds one that comes back too soon.
+
+### The microSD card
+
+It is FatFs (`ff.h`) on the folder of `--sd`, or of `sd` in `mdfw.ini`'s `[run]`:
+names ignore case, and what the firmware writes is there afterwards. Without a
+folder, mounting gives `FR_NOT_READY`. There is no driver below FatFs: leave
+`hw_config.c` out of `[sources]`, and if the firmware has the template's
+`sdcard.h`, list `runtime/template/sdcard.c` in place of its `sdcard.c`.
+`hardware/spi.h`, `sd_card.h` and `sd_timeouts.h` have the names that other code
+uses, `sd_get_by_num()` finds no card driver, and a card's speed is not modelled.
+
+### Wi-Fi and Bluetooth
+
+Add `[wifi]` and `[bluetooth]` to `mdfw.ini`: [EMUMD-GUIDE.md](EMUMD-GUIDE.md)
+has what each needs and its `-O` options. An access point starts here, and
+nothing can join it. The answers of a network come in the computer's time, so a
+run that uses it does not repeat exactly.
 
 ### Bank switching
 

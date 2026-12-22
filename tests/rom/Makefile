@@ -3,7 +3,7 @@
 # toolkit's container.
 DASM ?= dasm
 
-all: bars-pal.bin bars-ntsc.bin bus.bin inputs.bin
+all: bars-pal.bin bars-ntsc.bin bus.bin inputs.bin film-pal.bin film-ntsc.bin
 
 bars-pal.bin: bars.asm
 	$(DASM) $< -f3 -DNTSC=0 -o$@
@@ -13,3 +13,7 @@ bus.bin: bus.asm
 	$(DASM) $< -f3 -o$@
 inputs.bin: inputs.asm
 	$(DASM) $< -f3 -o$@
+film-pal.bin: film.asm
+	$(DASM) $< -f3 -DLINES=312 -o$@
+film-ntsc.bin: film.asm
+	$(DASM) $< -f3 -DLINES=262 -o$@

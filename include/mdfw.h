@@ -96,15 +96,16 @@ extern uint8_t mdfw_flash[MDFW_FLASH_BYTES];
 #define MDFW_FLASH_BOOSTER 0x800000u  /* Booster's code */
 #define MDFW_FLASH_SETTINGS 0xFFF000u /* the global settings Booster keeps */
 
-/* The microSD card: the host folder given with --md-sd (FatFs calls
- * resolve paths inside it, ignoring case like FAT does). */
+/* The microSD card: the host folder given with --sd (FatFs calls resolve
+ * paths inside it, ignoring case like FAT does). Empty if there is no card. */
 const char *mdfw_sd_root(void);
 
 /* ------------------------------------------------------------------ */
 /* Options, logging, time                                               */
 /* ------------------------------------------------------------------ */
 
-/* --md-option key=value; NULL / `def` if not given. */
+/* -O key=value; NULL / `def` if not given. The text is there until the next
+ * call of either. */
 const char *mdfw_option(const char *key);
 int mdfw_option_int(const char *key, int def);
 

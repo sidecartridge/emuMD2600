@@ -164,6 +164,12 @@ void multicore_launch_core1(void (*entry)(void)) {
   memset(s_fifo, 0, sizeof(s_fifo));
   mdfw_core_start(1, entry);
 }
+void multicore_launch_core1_with_stack(void (*entry)(void), uint32_t *stack_bottom,
+                                       size_t stack_size_bytes) {
+  (void)stack_bottom;
+  (void)stack_size_bytes;
+  multicore_launch_core1(entry);
+}
 
 /* Stops core 1 where it waits. */
 void multicore_reset_core1(void) {

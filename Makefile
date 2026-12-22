@@ -9,7 +9,9 @@
 #   make stella    emuMD2600's Stella (~/.cache/emumd2600)
 #   make           build the example firmware (examples/hello)
 #   make test      the runtime's self-test, Bluetooth's and the reboot test
-#   make test-run  mdfw run with no window: plain ROMs, and the bus of a .mdfw
+#   make test-run  mdfw run with no window: plain ROMs, a film, and the bus of
+#                  a .mdfw
+#   make test-parts  the flash, the card, core 1, Wi-Fi and Bluetooth, in Stella
 #   make test-hello  the example: its pictures, buttons, restart, and the build
 #                  that must fail
 #   make test-template  md2600-template's own app starts and serves
@@ -25,19 +27,24 @@ TEST_CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
 	-Iruntime/shim -Iinclude -Iruntime -Itests
 
 .PHONY: all example check check-linux test test-run test-bluetooth test-reboot \
-	test-wifi test-private test-hello test-template stella clean
+	test-wifi test-private test-hello test-parts test-template stella clean
 all: example
 
-check: test test-run test-hello test-private test-template
+check: test test-run test-hello test-parts test-private test-template
 	@echo "check: everything passes"
 
 test-run:
 	python3 tests/run_test.py
 	python3 tests/plugin_test.py
+	python3 tests/record_test.py
 
 test-hello:
 	python3 tests/hello_test.py
 	python3 tests/script_test.py
+
+# The radio's are skipped without libslirp.
+test-parts:
+	python3 tests/parts_test.py
 
 # Skipped without the template's checkout.
 test-template:

@@ -55,6 +55,9 @@ These rules win over "Working style" below where the two differ.
   built with and without the drive mask, has a check for each rule.
 - `runtime/channel.c` calls a firmware's own `channel_captureStay()` once a stay, on core 1, with
   the pins and the cycle counter that it reads scripted. `tests/channel_test.c` has its checks.
+- `--record` is the fork's (`src/common/AviRecorder.cxx`); `tests/record_test.py` reads its AVI back.
+- `tests/parts/` is a firmware that uses the flash, the card, core 1 and the radio in Stella, for
+  `tests/parts_test.py`. `runtime/template/sdcard.c` stands in for a firmware's own `sdcard.c`.
 - `tests/private-firmware/` and `tests/md2600-template/` run those repositories' firmware at a commit.
   Keep them apart from the rest: they may not become public.
 - The code comes from EmuMD and still has parts for the Atari ST. Keep Neil Rackett's notices.
