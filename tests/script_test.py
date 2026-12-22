@@ -83,10 +83,19 @@ def check_first_frame(tmp):
     j, _, _ = run(tmp, "first", "0 p0 left\n19 p0 right\n20 p0 up\n", frames=20)
     seen = frames_of(j)
     assert (seen[17][0], seen[18][0]) == (0xBF, 0x7F), seen
+    # The run ends before the ROM's first frame, but not before the board's.
+    v = run(tmp, "zero", "0 set s_colour 3\n", rom=HELLO, frames=1)[0]["variables"]
+    assert v["s_colour"] == 3, v
 
 
 def check_board(tmp):
     """The board's buttons, and a variable written by its name."""
+    for name, text, value in (("s_presses", "0x4d", 0x4D), ("s_presses", "-1", 2**32 - 1),
+                              ("s_restarted", "1", 1)):
+        script = "59 set %s %s\n" % (name, text)
+        for frames, seen in ((59, 0), (60, value)):  # frame 59 is the 60th
+            v = run(tmp, "set", script, rom=HELLO, frames=frames)[0]["variables"]
+            assert v[name] == seen, (script, frames, v)
     j, _, _ = run(tmp, "board", "60 board select\n70 board\n90 set s_presses 0x4d\n"
                   "100 board select down\n110 board\n120 set  s_presses  -1\n"
                   "120 set s_presses 7 # the last\n", rom=HELLO, frames=200)
@@ -94,6 +103,7 @@ def check_board(tmp):
     assert (v["s_presses"], v["s_colour"], v["mdfw.buttons"]) == (7, 2, 0), v
     # UP held through the restart that it asks for: one restart.
     j, _, _ = run(tmp, "held", "60 board up\n", rom=HELLO, frames=200)
+    assert run(tmp, "held2", "60 board up\n", rom=HELLO, frames=200)[0] == j
     v = j["variables"]
     assert (v["s_restarted"], v["mdfw.buttons"], v["mdfw.emul_led_changes"]) == (1, 2, 3), v
     # And while the console is switched off and on.
@@ -134,10 +144,11 @@ def check_wrong(tmp):
         j, _, said = run(tmp, "wrong%d" % i, "10 p0\n\n" + line + "\n", rom=rom, status=3)
         assert "wrong%d.txt:3: " % i in said and why in said, (line, said)
         assert j["status"] == 3 and j["frames"] == 0 and why in j["ended"], j
-    r = subprocess.run([MDFW, "run", *STELLA, "--headless", "--tv", "pal", "--script",
-                        os.path.join(tmp, "none.txt"), INPUTS],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    assert r.returncode == 3 and "cannot read the script" in r.stdout, (r.returncode, r.stdout)
+    for path in (os.path.join(tmp, "none.txt"), tmp, ""):  # none, a folder, no name
+        r = subprocess.run([MDFW, "run", *STELLA, "--headless", "--tv", "pal", "--frames", "5",
+                            "--script", path, INPUTS],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert r.returncode == 3 and "cannot read the script" in r.stdout, (path, r.stdout)
 
 
 CHECKS = [

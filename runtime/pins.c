@@ -5,8 +5,8 @@
  * File: pins.c
  * Description: The RP2350B's 48 pins (hardware/gpio.h). The cartridge port's
  *              have what is on the bus. The three buttons are pressed by a
- *              schedule, with their edges as interrupts, and the two LEDs are
- *              reported. Any other pin that the firmware does not drive reads
+ *              schedule or a run's script, with their edges as interrupts, and
+ *              the two LEDs are reported. Any other pin that the firmware does not drive reads
  *              low, or high with its pull-up.
  *
  * Options: select=MS[+HOLD][,MS[+HOLD]...], and the same for up= and down=:
@@ -222,9 +222,7 @@ bool mdfw_runtime_pins_irq(void) {
 /* ------------------------------------------------------------------ */
 
 /* At once if an interrupt waits for them to be on. */
-uint64_t mdfw_runtime_pins_next(void) {
-  return pins_asking() || mdfw_buttons != s_buttons_seen ? 0 : s_next_change;
-}
+uint64_t mdfw_runtime_pins_next(void) { return pins_asking() ? 0 : s_next_change; }
 
 void mdfw_runtime_pins_advance(void) {
   const uint64_t now = mdfw_powered_us();

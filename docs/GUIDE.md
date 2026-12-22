@@ -92,13 +92,19 @@ board's buttons, frame by frame:
 | `FRAME tv color\|bw` | its TV switch |
 | `FRAME difficulty0 a\|b` | player 0's difficulty switch; `difficulty1` for player 1's |
 | `FRAME board [select] [up] [down]` | the Multi-device's own buttons, beside the options `select=`, `up=` and `down=` |
-| `FRAME set NAME VALUE` | writes a variable of `mdfw.ini`'s `[variables]`, by the name the report gives it: a whole number, `31` or `0x1F`. Not a `const` one |
+| `FRAME set NAME VALUE` | writes a variable of `mdfw.ini`'s `[variables]`, by the name the report gives it: a whole number, `31` or `0x1F`. Written once: the firmware may change it after. A `const` one crashes the run |
 
-Frames count from 0, as in the report's `lines`, and the lines go in their
-order. A change is there before its frame begins, and stays until another line
-for the same thing. Until its first line, everything is as Stella starts it:
-nothing held, colour, and both difficulties at B. A line that cannot be read
-stops the run before it starts, with its number.
+- **Frames** count from 0, as in the report's `lines`, and the lines go in their
+  order. A frame begins when the ROM ends its VSYNC. A change is there from the
+  start of its frame, and what is held stays until another line for the same thing.
+- **At power-on** the board starts before frame 0, so `0 board select` is a press
+  after it. To hold a button from power-on, use `-O select=0+1000`.
+- **Until its first line** everything is as Stella starts it: nothing held, colour,
+  and both difficulties at B, unless Stella knows the ROM and starts it otherwise.
+- **`p0` and `p1`** are joysticks: they do nothing in a ROM that Stella gives
+  another controller, such as paddles.
+- **A line that cannot be read** stops the run before its first frame, with its
+  number. A `.mdfw`'s firmware has started by then.
 
 ## Running a .mdfw
 

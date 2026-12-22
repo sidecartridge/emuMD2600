@@ -787,7 +787,8 @@ def cmd_run(args):
     tv = args.tv or (proj.get("run", "tv") if proj else "")
     if tv not in ("pal", "ntsc"):
         fail("which TV? Say --tv pal or --tv ntsc")
-    if (args.frames or args.screenshot or args.report or args.script) and not args.headless:
+    if (args.frames or args.screenshot or args.report
+            or args.script is not None) and not args.headless:
         fail("--frames, --screenshot, --report and --script need --headless")
 
     stella = stella_path(args, proj)
@@ -809,7 +810,7 @@ def cmd_run(args):
         if os.path.exists(args.report):
             os.remove(args.report)
         cmd += ["-report", os.path.abspath(args.report)]
-    if args.script:
+    if args.script is not None:
         cmd += ["-script", os.path.abspath(args.script)]
     sd = os.path.abspath(args.sd) if args.sd else (
         proj.path(proj.get("run", "sd")) if proj and proj.get("run", "sd") else "")
