@@ -34,13 +34,14 @@ sha1() { if command -v shasum >/dev/null; then shasum -a 1; else sha1sum; fi | c
 
 # What it needs, before anything is downloaded.
 missing=()
-for tool in git make c++ sdl2-config; do
+for tool in git make c++ pkg-config sdl2-config; do
     command -v "$tool" >/dev/null || missing+=("$tool")
 done
+pkg-config --exists libpng 2>/dev/null || missing+=(libpng)  # for the pictures
 if [ ${#missing[@]} -gt 0 ]; then
     echo "build-stella.sh: not found: ${missing[*]}. Install:" >&2
-    echo "  macOS:  xcode-select --install; brew install sdl2" >&2
-    echo "  Linux:  sudo apt install git make g++ libsdl2-dev" >&2
+    echo "  macOS:  xcode-select --install; brew install sdl2 libpng pkg-config" >&2
+    echo "  Linux:  sudo apt install git make g++ pkg-config libsdl2-dev libpng-dev" >&2
     exit 1
 fi
 

@@ -6,11 +6,11 @@ Multi-device firmware beside the ROM is being built on top of it.
 
 ## Building Stella
 
-You need git, make, a C++20 compiler, SDL2 and Python 3:
+You need git, make, a C++20 compiler, pkg-config, SDL2, libpng and Python 3:
 
 ```sh
-xcode-select --install; brew install sdl2          # macOS
-sudo apt install git make g++ libsdl2-dev python3   # Linux, and WSL2 on Windows
+xcode-select --install; brew install sdl2 libpng pkg-config   # macOS
+sudo apt install git make g++ pkg-config libsdl2-dev libpng-dev python3   # Linux, and WSL2 on Windows
 ```
 
 ```sh
