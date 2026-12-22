@@ -7,12 +7,7 @@ what that proves and what it does not.
 
 ## Building Stella
 
-You need git, make, a C++20 compiler, pkg-config, SDL2, libpng and Python 3:
-
-```sh
-xcode-select --install; brew install sdl2 libpng pkg-config   # macOS
-sudo apt install git make g++ pkg-config libsdl2-dev libpng-dev python3   # Linux, and WSL2 on Windows
-```
+[The README](../README.md#1-install-what-it-needs) says what to install on each system.
 
 ```sh
 make stella
@@ -265,13 +260,8 @@ uses, `sd_get_by_num()` finds no card driver, and a card's speed is not modelled
 
 With `[wifi]` in `mdfw.ini`, the firmware's own network code (`cyw43_arch`, lwIP
 and what it builds on them) runs as it is, through this computer's connection:
-libslirp makes the device's connections as an ordinary program, with no
-permissions to give.
-
-```sh
-brew install libslirp pkg-config                            # macOS
-sudo apt install libslirp-dev libglib2.0-dev pkg-config     # Linux, and WSL2
-```
+libslirp, [which the README installs](../README.md#1-install-what-it-needs), makes the
+device's connections as an ordinary program, with no permissions to give.
 
 ```ini
 [compile]

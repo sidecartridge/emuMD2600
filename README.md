@@ -61,48 +61,84 @@ So it saves you most trips to the console, not the last one.
 
 ## Getting started
 
-You need macOS or Linux. On Windows use WSL2 and the Linux steps: it should work, but
-we have not tested it yet.
+### 1. Install what it needs
 
-1. Install what it needs:
+#### macOS
 
-   ```sh
-   xcode-select --install; brew install sdl2 libpng pkg-config               # macOS
-   sudo apt install git make g++ pkg-config libsdl2-dev libpng-dev python3   # Linux, WSL2
-   ```
+Apple's command line tools have the compiler, git, make and Python 3. The rest comes
+from [Homebrew](https://brew.sh):
 
-2. Get it, and build its Stella. This is once, and takes some minutes:
+```sh
+xcode-select --install
+brew install sdl2 libpng pkg-config
+```
 
-   ```sh
-   git clone https://github.com/sidecartridge/emuMD2600.git
-   cd emuMD2600
-   make stella
-   ```
+For firmware that uses Wi-Fi, also:
 
-3. Run the example in a window:
+```sh
+brew install libslirp
+```
 
-   ```sh
-   make -C examples/hello run
-   ```
+#### Linux
 
-   Or with none, and look at `build/last.png`:
+On Ubuntu (we test on 24.04) or Debian:
 
-   ```sh
-   make
-   tools/mdfw run --tv pal --headless --frames 300 --screenshot build/last.png \
-       examples/hello/build/hello.mdfw
-   ```
+```sh
+sudo apt update
+sudo apt install git make g++ pkg-config python3 libsdl2-dev libpng-dev
+```
 
-4. Change [`examples/hello/firmware/main.c`](examples/hello/firmware/main.c), which is
-   the whole firmware, and run it again.
+For firmware that uses Wi-Fi, also:
+
+```sh
+sudo apt install libslirp-dev libglib2.0-dev
+```
+
+Another distribution needs the same: git, make, a C++20 compiler, pkg-config,
+Python 3, SDL2 and libpng.
+
+#### Windows
+
+Use WSL2 and follow the Linux steps in it. It should work, but we have not tested it
+yet.
+
+### 2. Get it, and build its Stella
+
+The same on every system. The build is once, and takes some minutes:
+
+```sh
+git clone https://github.com/sidecartridge/emuMD2600.git
+cd emuMD2600
+make stella
+```
+
+### 3. Run the example
+
+In a window:
+
+```sh
+make -C examples/hello run
+```
+
+Or with none, and look at `build/last.png`:
+
+```sh
+make
+tools/mdfw run --tv pal --headless --frames 300 --screenshot build/last.png \
+    examples/hello/build/hello.mdfw
+```
+
+Then change [`examples/hello/firmware/main.c`](examples/hello/firmware/main.c), which is
+the whole firmware, and run it again.
 
 ## Your own firmware
 
-Add emuMD2600 to its repository, and let `mdfw` write the two files that it needs:
+Add emuMD2600 to its repository, and let `mdfw` write the two files that it needs,
+`mdfw.ini` and `emu/mdfw_app.c`:
 
 ```sh
 git submodule add https://github.com/sidecartridge/emuMD2600.git emu/emumd2600
-emu/emumd2600/tools/mdfw init              # writes mdfw.ini and emu/mdfw_app.c
+emu/emumd2600/tools/mdfw init
 ```
 
 List your sources in `mdfw.ini`, `main.c` included, without those that drive the
