@@ -25,7 +25,7 @@ CACHE=${EMUMD2600_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/emumd2600}
 # once it is public.
 STELLA_GIT=${STELLA_GIT:-git@github.com:sidecartridge/stella.git}
 # The fork's emumd2600 branch, as this version of emuMD2600 was made for.
-STELLA_COMMIT=${STELLA_COMMIT:-f5268dbc754dd4dd721960e9617f38e427a3418d}
+STELLA_COMMIT=${STELLA_COMMIT:-f2ee41f8febc572bcb798cf1a9bc66a07d40722e}
 # Where mdfw looks for it too (STELLA_SRC in tools/mdfw).
 SRC=${1:-$CACHE/stella-forks/${STELLA_COMMIT:0:12}}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
@@ -54,6 +54,13 @@ if [ "$(git -C "$SRC" rev-parse -q --verify 'HEAD^{commit}' || true)" != "$STELL
     git -C "$SRC" fetch -q --depth 1 "$STELLA_GIT" "$STELLA_COMMIT" >&2
     git -C "$SRC" checkout -q -f --detach FETCH_HEAD >&2
     git -C "$SRC" clean -fdq -- src >&2
+fi
+
+# Both sides include emumd2600_plugin.h: Stella's copy must be this one.
+if ! cmp -s "$HERE/../include/emumd2600_plugin.h" "$SRC/src/emucore/emumd2600_plugin.h"; then
+    echo "build-stella.sh: Stella's src/emucore/emumd2600_plugin.h differs from" \
+         "emuMD2600's include/emumd2600_plugin.h; make them the same, in the fork too" >&2
+    exit 1
 fi
 
 # Stella's configure and make build inside its own folder.

@@ -103,7 +103,7 @@ const mdfw_app_t mdfw_app = {.name = "main", .version = "v0",
 static void host_log(const char *line) { (void)line; }
 
 int main(void) {
-  const emumd_plugin_t *p = emumd2600_plugin_v1();
+  const emumd_plugin_t *p = emumd_plugin_v1();
   const emumd_host_t host = {EMUMD_PLUGIN_ABI, "/tmp", "", 0, host_log};
   sem_init(&s_sem, 0, 1);
 

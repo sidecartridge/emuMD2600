@@ -85,7 +85,7 @@ line    sta WSYNC
         sta WSYNC
         lda #2
         sta VBLANK
-        ldx #OVERSCAN_LINES-1
+        ldx #OVERSCAN_LINES-2   ; one line before it, one at frame
 bottom  sta WSYNC
         dex
         bne bottom

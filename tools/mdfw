@@ -11,7 +11,7 @@ From EmuMD's tools/mdfw (github.com/neilrackett/emumd at b2d60ff).
 
   mdfw init [DIR]          add mdfw.ini and emu/mdfw_app.c to a firmware
   mdfw build               build the .mdfw that mdfw.ini describes
-  mdfw run ROM             run a plain ROM file in Stella (docs/GUIDE.md)
+  mdfw run FILE            run a ROM file or a .mdfw in Stella (docs/GUIDE.md)
   mdfw info FILE.mdfw      say what a .mdfw is
   mdfw cart IMAGE          turn a cartridge image into a C array
   mdfw stella              build emuMD2600's Stella
@@ -66,7 +66,8 @@ LAST_RUN = ".emumd2600-last-run"
 STAMP = ".emumd2600-stamp"
 # mdfw run's exit statuses. Stella's own headless ones pass through: 1 it
 # could not start, 3 the ROM could not, 4 no picture, 5 told to quit before
-# the last frame, 6 the emulation stopped. A crash is 128 and the signal.
+# the last frame, 6 the emulation stopped; and 10 to 99 the board ended it
+# (include/emumd2600_plugin.h). A crash is 128 and the signal.
 TIMED_OUT = 124
 # [wifi]'s lwIP when mdfw.ini does not name one: the Pico SDK's version,
 # downloaded once.
@@ -466,7 +467,7 @@ class _Plugin(ctypes.Structure):
 def describe(path):
     """(abi, name, version) of a .mdfw, or raise."""
     lib = ctypes.CDLL(os.path.abspath(path), mode=getattr(ctypes, "RTLD_LOCAL", 0))
-    entry = lib.emumd2600_plugin_v1
+    entry = lib.emumd_plugin_v1
     entry.restype = ctypes.POINTER(_Plugin)
     p = entry().contents
     return p.abi, p.name.decode(errors="replace"), (p.version or b"").decode(errors="replace")
@@ -522,6 +523,8 @@ cflags = -O2
 [run]
 ; Defaults for mdfw run.
 ; tv = pal             ; or ntsc
+; sd = sd              ; folder standing in for the microSD card
+; options =            ; key=value, one per line
 ; stella_args =
 """
 
@@ -733,13 +736,11 @@ def warn_if_stale(stella):
 def cmd_run(args):
     proj = Project(args.file or "mdfw.ini") if args.file or os.path.exists("mdfw.ini") else None
     rom = os.path.abspath(args.rom)
-    if rom.endswith(".mdfw"):
-        fail("this version runs plain ROM files only, not a .mdfw yet")
     tv = args.tv or (proj.get("run", "tv") if proj else "")
     if tv not in ("pal", "ntsc"):
         fail("which TV? Say --tv pal or --tv ntsc")
-    if (args.frames or args.screenshot) and not args.headless:
-        fail("--frames and --screenshot need --headless")
+    if (args.frames or args.screenshot or args.report) and not args.headless:
+        fail("--frames, --screenshot and --report need --headless")
 
     stella = stella_path(args, proj)
     warn_if_stale(stella)
@@ -756,6 +757,20 @@ def cmd_run(args):
         if os.path.exists(args.screenshot):
             os.remove(args.screenshot)  # so that one left there is this run's
         cmd += ["-screenshot", os.path.abspath(args.screenshot)]
+    if args.report:
+        if os.path.exists(args.report):
+            os.remove(args.report)
+        cmd += ["-report", os.path.abspath(args.report)]
+    sd = os.path.abspath(args.sd) if args.sd else (
+        proj.path(proj.get("run", "sd")) if proj and proj.get("run", "sd") else "")
+    if sd:
+        os.makedirs(sd, exist_ok=True)
+        cmd += ["-md.sd", sd]
+    options = (proj.lines("run", "options") if proj else []) + (args.option or [])
+    if options:
+        cmd += ["-md.option", "\n".join(options)]
+    if args.md_verbose:
+        cmd += ["-md.verbose", "1"]
     cmd += (shlex.split(proj.get("run", "stella_args")) if proj else []) + args.stella_args
     cmd += [rom]
     print(" ".join(shlex.quote(c) for c in cmd), flush=True)
@@ -970,8 +985,8 @@ def main():
     p.add_argument("--clean", action="store_true", help="rebuild everything")
     p.set_defaults(func=cmd_build)
 
-    p = sub.add_parser("run", help="run a plain ROM file in Stella")
-    p.add_argument("rom", help="ROM file")
+    p = sub.add_parser("run", help="run a ROM file or a .mdfw in Stella")
+    p.add_argument("rom", help="ROM file or .mdfw")
     p.add_argument("-f", "--file", help="the project file (default: ./mdfw.ini, if any)")
     p.add_argument("--tv", choices=["pal", "ntsc"], help="the console's TV standard")
     p.add_argument("--stella", help="the Stella to use")
@@ -980,6 +995,13 @@ def main():
     p.add_argument("--frames", type=int, metavar="N", help="with --headless: quit after N frames")
     p.add_argument("--screenshot", metavar="PNG",
                    help="with --headless: save the last frame as a PNG")
+    p.add_argument("--report", metavar="FILE",
+                   help="with --headless: save what happened, as JSON")
+    p.add_argument("--sd", help="for a .mdfw: folder standing in for the microSD card")
+    p.add_argument("-O", "--option", action="append", metavar="KEY=VALUE",
+                   help="for a .mdfw: an option of its own (repeatable)")
+    p.add_argument("-V", "--md-verbose", action="store_true",
+                   help="for a .mdfw: show the firmware's debug output")
     p.add_argument("--log", metavar="FILE", help="also save Stella's output to FILE")
     p.add_argument("--timeout", type=float, metavar="SECONDS",
                    help="stop Stella after this long, whatever happens")
@@ -988,7 +1010,8 @@ def main():
     p.set_defaults(func=cmd_run)
     p.epilog = ("Anything after -- goes to Stella as it is. Exit status: 0 done, 3 the ROM "
                 "could not start, 4 no picture, 5 told to quit before the last frame, "
-                "6 the emulation stopped, 124 --timeout, 128+N stopped by signal N.")
+                "6 the emulation stopped, 10 to 99 the firmware ended it, 124 --timeout, "
+                "128+N stopped by signal N.")
 
     p = sub.add_parser("info", help="say what a .mdfw is")
     p.add_argument("firmware")

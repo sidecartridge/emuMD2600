@@ -9,7 +9,7 @@
 #   make stella    emuMD2600's Stella (~/.cache/emumd2600)
 #   make           build the example firmware (examples/hello)
 #   make test      the runtime's self-test, Bluetooth's and the reboot test
-#   make test-run  mdfw run with no window
+#   make test-run  mdfw run with no window: plain ROMs, and the bus of a .mdfw
 #   make test-bluetooth  Bluetooth's alone (scripted controllers)
 #   make test-reboot     fresh RAM at a reboot, in a .mdfw as loaded
 #   make test-wifi Wi-Fi's, with examples/wifi (needs libslirp)
@@ -29,6 +29,7 @@ check: test example test-run
 
 test-run:
 	python3 tests/run_test.py
+	python3 tests/plugin_test.py
 
 # The sources are read from here and copied, so nothing is built in them.
 # Stella is kept in a volume, so only the first time is long. STELLA_GIT may
