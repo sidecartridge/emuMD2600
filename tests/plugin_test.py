@@ -96,6 +96,15 @@ def check_flip(tmp):
     assert png(shot) != png(os.path.join(ROM, "bars-pal.png"))
 
 
+def check_variables(tmp):
+    """By their size: numbers, or else bytes."""
+    report, _, _ = run(tmp, "variables", PAL, frames=3)
+    v = report["variables"]
+    assert list(v) == ["one", "four", "next", "some"], v
+    assert (v["one"], v["four"], v["some"]) == (0xFE, 0x12345678, [1, 2, 3]), v
+    assert 2 * 312 * 76 < v["next"] < 4 * 313 * 76, v
+
+
 def ended(name, rom, mode, code, why, says=None, args=()):
     def check(tmp):
         report, _, said = run(tmp, name, rom, "mode=" + mode, status=code, args=args)
@@ -148,6 +157,7 @@ CHECKS = [
     ("each kind of bus cycle", check_cycles),
     ("one wrong bit shows", check_flip),
     ("a reset in the middle", check_reset),
+    ("the variables, in the report", check_variables),
     ("contention ends the run", ended("drive", BUS, "drive", 11,
                                       "the board and the 6507 both drove the bus")),
     ("the board ends the run", ended("end", PAL, "end", 16, "the probe was asked to")),

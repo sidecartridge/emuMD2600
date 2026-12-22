@@ -20,17 +20,19 @@
 #include "pico/async_context.h"
 
 /* The one lock for every async_context, and so for lwIP and the network.
- * Recursive. A firmware thread is never stopped while it holds it. */
+ * Recursive. */
 void mdfw_wifi_lock(void);
 void mdfw_wifi_unlock(void);
 bool mdfw_wifi_trylock(void);
+/* Free, once the cores have stopped: one may have had it. */
+void mdfw_wifi_lock_reset(void);
 
 /* cyw43.c, for async_context.c (lock held): mark the chip's worker
  * pending if it has something to do, and when lwIP next wants a turn. */
 void mdfw_wifi_check(async_context_t *context);
 absolute_time_t mdfw_wifi_next_time(async_context_t *context);
 
-/* net.c. All but mdfw_net_wait are called with the lock held. */
+/* net.c, called with the lock held. */
 bool mdfw_net_start(void);
 void mdfw_net_stop(void);
 /* A frame from the device to the network. */
@@ -40,7 +42,5 @@ void mdfw_net_send(const void *frame, size_t len);
 bool mdfw_net_service(void (*deliver)(const uint8_t *frame, size_t len));
 /* Is there anything for mdfw_net_service to do? */
 bool mdfw_net_ready(void);
-/* Wait (really) up to `us` microseconds for the network. */
-void mdfw_net_wait(unsigned us);
 
 #endif

@@ -8,37 +8,77 @@
  *              board ID and random numbers.
  */
 
-#include <sys/random.h>
-
 #include "hardware/clocks.h"
+#include "hardware/structs/m33.h"
+#include "hardware/structs/sio.h"
 #include "hardware/watchdog.h"
 #include "pico.h"
 #include "pico/rand.h"
 #include "pico/time.h"
 #include "pico/unique_id.h"
 #include "runtime.h"
+#include "turns.h"
 
-uint32_t time_us_32(void) { return (uint32_t)mdfw_time_us(); }
-uint64_t time_us_64(void) { return mdfw_time_us(); }
-
-/* Sleeping on the emulator's thread moves emulated time on, so a firmware
- * that waits for a moment gets there without the emulator stalling; on the
- * firmware's own threads it waits for the emulator (runtime.c). */
-void sleep_us(uint64_t us) { mdfw_runtime_sleep(us); }
-void sleep_ms(uint32_t ms) { mdfw_runtime_sleep((uint64_t)ms * 1000u); }
-void sleep_until(absolute_time_t t) {
-  if (t != at_the_end_of_time) mdfw_runtime_sleep_until(t);
+uint32_t time_us_32(void) { return (uint32_t)time_us_64(); }
+uint64_t time_us_64(void) {
+  mdfw_clock_read();
+  return mdfw_time_us();
 }
-void busy_wait_us(uint64_t us) { sleep_us(us); }
-void busy_wait_us_32(uint32_t us) { sleep_us(us); }
-void busy_wait_ms(uint32_t ms) { sleep_ms(ms); }
-void busy_wait_until(absolute_time_t t) { sleep_until(t); }
 
-/* What each GPIO reads (hardware/gpio.h): high, unless EmuMD says
- * otherwise (a SidecarTridge template's SELECT button reads low). */
-uint32_t mdfw_gpio_inputs = 0xffffffffu;
+bool time_reached(absolute_time_t t) {
+  if (mdfw_time_us() >= t) {
+    mdfw_spin();
+    return true;
+  }
+  mdfw_clock_asked(t);
+  mdfw_clock_read(); /* it may wait until then */
+  return mdfw_time_us() >= t;
+}
 
-static uint32_t s_sys_hz = 125000000u;
+/* The registers: each use of one calls these (hardware/timer.h,
+ * hardware/structs), so that reading the clock is seen. */
+static mdfw_timer_hw_t s_timer_hw;
+mdfw_timer_hw_t *mdfw_timer_hw(void) {
+  const uint64_t us = time_us_64();
+  s_timer_hw.timerawl = s_timer_hw.timelr = (uint32_t)us;
+  s_timer_hw.timerawh = s_timer_hw.timehr = (uint32_t)(us >> 32);
+  return &s_timer_hw;
+}
+
+static mdfw_m33_hw_t s_m33_hw;
+mdfw_m33_hw_t *mdfw_m33_hw(void) {
+  mdfw_clock_read();
+  const uint64_t c = mdfw_cycle(), hz = mdfw_clock_hz(), sys = clock_get_hz(clk_sys);
+  s_m33_hw.dwt_cyccnt = (uint32_t)(c / hz * sys + c % hz * sys / hz);
+  return &s_m33_hw;
+}
+
+/* The pins as registers. In a firmware for this board each use is a loop
+ * that follows the bus faster than its cycles, which the engine's model
+ * stands for: the core that enters one stays there. */
+mdfw_sio_hw_t *mdfw_sio_hw(void) {
+  static mdfw_sio_hw_t s_sio_hw;
+  if (mdfw_turn_self() == MDFW_CONSOLE) return &s_sio_hw;
+  mdfw_log("core %u reads the pins' registers itself: that loop is modelled, not run", get_core_num());
+  mdfw_wait_forever();
+}
+
+/* A sleep waits for the 6507 to get there. */
+void sleep_until(absolute_time_t t) { mdfw_wait(NULL, NULL, mdfw_cycle_of_us(t)); }
+void sleep_us(uint64_t us) { sleep_until(mdfw_time_us() + us); }
+void sleep_ms(uint32_t ms) { sleep_us((uint64_t)ms * 1000u); }
+/* A timer's callback may do this one, and there it takes no time. */
+void busy_wait_until(absolute_time_t t) {
+  if (mdfw_turn_self() != MDFW_CONSOLE) sleep_until(t);
+}
+void busy_wait_us(uint64_t us) { busy_wait_until(mdfw_time_us() + us); }
+void busy_wait_us_32(uint32_t us) { busy_wait_us(us); }
+void busy_wait_ms(uint32_t ms) { busy_wait_us((uint64_t)ms * 1000u); }
+
+#ifndef SYS_CLK_HZ
+#define SYS_CLK_HZ 150000000 /* the RP2350's, unless the board says */
+#endif
+static uint32_t s_sys_hz = SYS_CLK_HZ;
 
 bool set_sys_clock_khz(uint32_t freq_khz, bool required) {
   (void)required;
@@ -75,6 +115,7 @@ void watchdog_reboot(uint32_t pc, uint32_t sp, uint32_t delay_ms) {
   (void)delay_ms;
   s_watchdog_rebooted = true;
   mdfw_runtime_reboot();
+  if (mdfw_turn_self() != MDFW_CONSOLE) mdfw_wait_forever();
 }
 
 bool watchdog_caused_reboot(void) { return s_watchdog_rebooted; }
@@ -109,20 +150,19 @@ void pico_get_unique_board_id_string(char *id_out, uint len) {
   if (len) snprintf(id_out, len, "%s", hex);
 }
 
-static void random_bytes(void *buf, size_t len) {
-  if (getentropy(buf, len) != 0) panic("getentropy failed");
-}
-
-uint32_t get_rand_32(void) {
-  uint32_t v;
-  random_bytes(&v, sizeof(v));
-  return v;
-}
+/* From the run's seed (SplitMix64), and going on across a reboot. */
+static uint64_t s_random MDFW_KEEP;
+void mdfw_runtime_random_seed(uint32_t seed) { s_random = seed; }
 
 uint64_t get_rand_64(void) {
-  uint64_t v;
-  random_bytes(&v, sizeof(v));
-  return v;
+  uint64_t z = (s_random += 0x9E3779B97F4A7C15u);
+  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9u;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBu;
+  return z ^ (z >> 31);
 }
 
-void get_rand_128(rng_128_t *rand128) { random_bytes(rand128->r, sizeof(rand128->r)); }
+uint32_t get_rand_32(void) { return (uint32_t)(get_rand_64() >> 32); }
+
+void get_rand_128(rng_128_t *rand128) {
+  for (size_t i = 0; i < count_of(rand128->r); i++) rand128->r[i] = get_rand_64();
+}

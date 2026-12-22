@@ -14,17 +14,21 @@
 /* memory.c: ROM4 (the first MDFW_ROM4_WORDS), then ROM3's 64 KB. */
 extern uint16_t mdfw_rom_in_ram[2 * 0x8000];
 
-void mdfw_runtime_sleep(uint64_t us);
-void mdfw_runtime_sleep_until(uint64_t target_us);
 void mdfw_runtime_reboot(void);
 
-/* The firmware's own threads (main and core 1) mark themselves. */
-void mdfw_runtime_enter_thread(void);
-bool mdfw_runtime_own_thread(void);
+/* The firmware failed: the run ends with this in the report. */
+void mdfw_runtime_fault(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* The run has ended, or a reboot is about to start: no core goes on. */
+bool mdfw_runtime_halted(void);
 
 /* Pico SDK timers and alarms, fired on the emulator's thread. */
-void mdfw_runtime_run_timers(uint64_t now_us);
+bool mdfw_runtime_run_timers(uint64_t now_us); /* true if one was due */
+/* multicore.c: an interrupt came; a critical section keeps them off. */
+void mdfw_runtime_irq_ran(void);
+bool mdfw_runtime_irqs_off(void);
+uint64_t mdfw_runtime_timers_next(void); /* when the next is due */
 void mdfw_runtime_timers_reset(void);
+void mdfw_runtime_random_seed(uint32_t seed);
 
 /* ram.c: the .mdfw's variables as they were before the first power-on,
  * put back at every power-on after it, as an RP2040 boots from cleared

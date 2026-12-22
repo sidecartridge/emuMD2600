@@ -12,8 +12,28 @@
  */
 
 #include "pico.h"
+#include "runtime.h"
 
 typedef void (*CommEmulSampleCallback)(uint16_t sample);
+
+/* There is no ROM3 on this console: nothing ever arrives. The calls are here
+ * for the Atari ST firmwares in examples/ to build. */
+uint16_t *mdfw_rom4(void) { return mdfw_rom_in_ram; }
+void mdfw_rom4_load(const uint16_t *words, size_t count) {
+  if (count > MDFW_ROM4_WORDS) count = MDFW_ROM4_WORDS;
+  memcpy(mdfw_rom_in_ram, words, count * sizeof(uint16_t));
+}
+void mdfw_rom3_set_irq(void (*handler)(void)) { (void)handler; }
+bool mdfw_rom3_pop(uint16_t *sample) {
+  (void)sample;
+  return false;
+}
+bool mdfw_rom3_peek(uint32_t *cursor, uint16_t *sample) {
+  (void)cursor;
+  (void)sample;
+  return false;
+}
+uint32_t mdfw_rom3_dropped(void) { return 0; }
 
 int commemul_init(void) { return 0; }
 

@@ -36,8 +36,9 @@ void mdfw_runtime_flash_power_on(void) {
 }
 
 void mdfw_runtime_flash_power_off(void) {
+  /* Only if asked: the next run of a test must find the same flash. */
   const char *path = flash_file();
-  if (!path || !*path) return;
+  if (!path || !*path || !mdfw_option_int("flash_save", 0)) return;
   FILE *f = fopen(path, "wb");
   if (!f) {
     mdfw_log("flash: cannot write %s", path);

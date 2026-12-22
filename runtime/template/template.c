@@ -35,6 +35,7 @@
 #include "runtime.h"
 #include "select.h"
 #include "settings.h"
+#include "turns.h"
 
 #include <stdlib.h>
 
@@ -265,7 +266,7 @@ void select_checkPushReset() {
 
 void reset_jump_to_booster(void) {
   mdfw_log("the firmware jumped to the Booster, which EmuMD does not run");
-  if (!mdfw_runtime_own_thread()) return;
+  if (mdfw_turn_self() == MDFW_CONSOLE) return;
   for (;;) sleep_ms(1000);
 }
 

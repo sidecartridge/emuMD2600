@@ -348,6 +348,7 @@ void cyw43_arch_deinit(void) {
 /* The Multi-device is switched off (runtime.c, once the firmware's threads
  * have stopped). */
 void mdfw_runtime_wifi_power_off(void) {
+  mdfw_wifi_lock_reset();
   mdfw_wifi_lock();
   if (s_powered) forget_connections();
   mdfw_wifi_unlock();

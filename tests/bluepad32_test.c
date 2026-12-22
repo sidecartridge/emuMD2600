@@ -15,30 +15,22 @@
  */
 #include <sys/stat.h>
 
-#include "emumd_plugin.h"
+#include "console.h"
 #include "pico/stdlib.h"
 #include "runtime.h"
 #include "uni.h"
 
-static int s_fails;
-#define CHECK(c)                                                   \
-  do {                                                             \
-    if (!(c)) {                                                    \
-      fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
-      s_fails++;                                                   \
-    }                                                              \
-  } while (0)
 
 /* ---- the firmware, and the log ---------------------------------------- */
 
-const mdfw_app_t mdfw_app = {.name = "bt", .version = "v0"};
-
-static char s_log[16384];
-static void host_log(const char *line) {
-  strncat(s_log, line, sizeof(s_log) - strlen(s_log) - 2);
-  strcat(s_log, "\n");
+/* It serves at once, so the console starts with the board's clock at 0. */
+extern bool romemul_start(const uint8_t *rom);
+static int app_init(void) {
+  static const uint8_t rom[4096] __attribute__((aligned(4096)));
+  return romemul_start(rom) ? 0 : 1;
 }
-static bool logged(const char *text) { return strstr(s_log, text) != NULL; }
+const mdfw_app_t mdfw_app = {.name = "bt", .version = "v0", .init = app_init};
+
 static void clear_log(void) { s_log[0] = 0; }
 
 /* ---- a platform that keeps a diary ------------------------------------ */
@@ -157,11 +149,9 @@ static const char SCRIPT[] =
 
 /* ---- the emulator's side ------------------------------------------------ */
 
-static const emumd_plugin_t *s_plugin;
-
 /* Emulated time moves on (microseconds), then the chip gets its turn. */
 static void poll_at(uint64_t us) {
-  s_plugin->tick(us);
+  console_until_us(us);
   mdfw_runtime_bt_poll();
 }
 
@@ -179,9 +169,8 @@ int main(int argc, char **argv) {
   fclose(f);
   snprintf(options, sizeof(options), "pads=%s", path);
 
-  s_plugin = emumd_plugin_v1();
-  const emumd_host_t host = {EMUMD_PLUGIN_ABI, dir, options, 0, host_log};
-  CHECK(s_plugin->power_on(&host, 1000) == 0);
+  s_console.sd_dir = dir;
+  CHECK(console_on(options) == 0);
 
   /* Nothing before uni_init(), which wants a platform first. */
   mdfw_runtime_bt_poll();
@@ -319,11 +308,11 @@ int main(int argc, char **argv) {
   CHECK(uni_hid_device_get_instance_for_idx(3)->name[0] == 0);
   mdfw_runtime_bt_poll();
   CHECK(s_diary[0] == 0);
-  CHECK(s_plugin->power_on(&host, 10000000) == 0);
+  CHECK(console_on(options) == 0);
   uni_platform_set_custom(&s_platform);
   CHECK(uni_init(0, NULL) == 0);
   CHECK(s_inits == 2);
-  poll_at(10001000);
+  poll_at(mdfw_time_us() + 1000);
   CHECK(!strcmp(s_diary, "init complete connected(0) ready(0) data(0) connected(1) ready(1) "
                          "data(1) "));
   CHECK(logged("Bluepad32: pad 0 connected \"Test Pad One\""));
@@ -331,25 +320,22 @@ int main(int argc, char **argv) {
 
   /* No script: a note, and no pads. */
   clear_log();
-  const emumd_host_t bare = {EMUMD_PLUGIN_ABI, dir, "", 0, host_log};
-  CHECK(s_plugin->power_on(&bare, 20000000) == 0);
+  CHECK(console_on("") == 0);
   uni_platform_set_custom(&s_platform);
   CHECK(uni_init(0, NULL) == 0);
   CHECK(logged("Bluepad32: no pads (--md-option pads=FILE scripts some)"));
   s_diary[0] = 0;
-  poll_at(20001000);
+  poll_at(mdfw_time_us() + 1000);
   CHECK(!strcmp(s_diary, "complete "));
   s_plugin->power_off();
 
   /* A script that cannot be read. */
   clear_log();
-  const emumd_host_t missing = {EMUMD_PLUGIN_ABI, dir, "pads=/nowhere/pads.txt", 0, host_log};
-  CHECK(s_plugin->power_on(&missing, 30000000) == 0);
+  CHECK(console_on("pads=/nowhere/pads.txt") == 0);
   uni_platform_set_custom(&s_platform);
   CHECK(uni_init(0, NULL) == 0);
   CHECK(logged("Bluepad32: cannot read the pads script /nowhere/pads.txt"));
   s_plugin->power_off();
 
-  printf("bluepad32_test: %s\n", s_fails ? "FAIL" : "OK");
-  return s_fails ? 1 : 0;
+  return test_result("bluepad32_test");
 }

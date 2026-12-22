@@ -12,57 +12,22 @@
  *              would do it in an interrupt.
  */
 
-#include <pthread.h>
 
 #include "pico/async_context_poll.h"
 #include "pico/async_context_threadsafe_background.h"
 #include "runtime.h"
+#include "turns.h"
 #include "wifi.h"
 
 /* ------------------------------------------------------------------ */
 /* The lock                                                             */
 /* ------------------------------------------------------------------ */
 
-static pthread_mutex_t s_lock MDFW_KEEP;
-static pthread_once_t s_lock_once MDFW_KEEP = PTHREAD_ONCE_INIT;
-static __thread unsigned s_depth;
-static __thread int s_cancel_state;
-
-static void lock_init(void) {
-  pthread_mutexattr_t attr;
-  pthread_mutexattr_init(&attr);
-  pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-  pthread_mutex_init(&s_lock, &attr);
-  pthread_mutexattr_destroy(&attr);
-}
-
-/* A firmware thread stopped at power-off while it held the lock would
- * keep it for good, so it is not stopped until it lets go. */
-void mdfw_wifi_lock(void) {
-  int state;
-  pthread_once(&s_lock_once, lock_init);
-  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &state);
-  pthread_mutex_lock(&s_lock);
-  if (s_depth++ == 0) s_cancel_state = state;
-}
-
-bool mdfw_wifi_trylock(void) {
-  int state;
-  pthread_once(&s_lock_once, lock_init);
-  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &state);
-  if (pthread_mutex_trylock(&s_lock) != 0) {
-    pthread_setcancelstate(state, NULL);
-    return false;
-  }
-  if (s_depth++ == 0) s_cancel_state = state;
-  return true;
-}
-
-void mdfw_wifi_unlock(void) {
-  const bool last = --s_depth == 0;
-  pthread_mutex_unlock(&s_lock);
-  if (last) pthread_setcancelstate(s_cancel_state, NULL);
-}
+static mdfw_lock_t s_lock;
+bool mdfw_wifi_trylock(void) { return mdfw_trylock(&s_lock); }
+void mdfw_wifi_lock(void) { mdfw_lock(&s_lock); }
+void mdfw_wifi_unlock(void) { mdfw_unlock(&s_lock); }
+void mdfw_wifi_lock_reset(void) { s_lock = (mdfw_lock_t){0}; }
 
 void async_context_acquire_lock_blocking(async_context_t *context) {
   (void)context;
@@ -224,7 +189,7 @@ static bool work_ready(async_context_t *c) {
   for (async_when_pending_worker_t *w = c->when_pending_list; w; w = w->next) {
     if (__atomic_load_n(&w->work_pending, __ATOMIC_ACQUIRE)) return true;
   }
-  return time_reached(c->next_time);
+  return mdfw_time_us() >= c->next_time;
 }
 
 /* How many times work has been done, by any thread: a background
@@ -245,7 +210,7 @@ static bool run_work(async_context_t *c) {
   }
   /* The timeouts due now: one that adds itself again for now waits for
    * the next turn. */
-  const absolute_time_t now = get_absolute_time();
+  const absolute_time_t now = mdfw_time_us();
   async_at_time_worker_t *due = NULL, **tail = &due, *t, *next_t;
   while ((t = c->at_time_list) && t->next_time <= now) {
     c->at_time_list = t->next;
@@ -266,8 +231,9 @@ static bool run_work(async_context_t *c) {
 
 void async_context_poll(async_context_t *c) {
   mdfw_wifi_lock();
-  run_work(c);
+  const bool did = run_work(c);
   mdfw_wifi_unlock();
+  if (!did) mdfw_idle(MDFW_POLL_APP);
 }
 
 void async_context_wait_until(async_context_t *c, absolute_time_t until) {
@@ -276,11 +242,8 @@ void async_context_wait_until(async_context_t *c, absolute_time_t until) {
 }
 
 void async_context_wait_for_work_until(async_context_t *c, absolute_time_t until) {
-  const bool own = mdfw_runtime_own_thread();
   const unsigned done = __atomic_load_n(&s_work_done, __ATOMIC_ACQUIRE);
   for (;;) {
-    /* Where a firmware thread is stopped at power-off. */
-    if (own) pthread_testcancel();
     mdfw_wifi_lock();
     const bool ready = (c->flags & ASYNC_CONTEXT_FLAG_POLLED)
                            ? work_ready(c)
@@ -292,12 +255,9 @@ void async_context_wait_for_work_until(async_context_t *c, absolute_time_t until
     if (net < next) next = net;
     mdfw_wifi_unlock();
     if (ready || time_reached(next)) return;
-    if (!own) {
-      /* The emulator's thread: move emulated time on, as sleeping does. */
-      sleep_until(next);
-    } else {
-      mdfw_net_wait(1000);
-    }
+    /* The network is looked at again each millisecond. */
+    const absolute_time_t soon = mdfw_time_us() + 1000u;
+    sleep_until(next < soon ? next : soon);
   }
 }
 

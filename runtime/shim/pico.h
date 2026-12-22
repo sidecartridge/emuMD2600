@@ -38,7 +38,9 @@ typedef unsigned int uint;
 #define __scratch_x(group)
 #define __scratch_y(group)
 #define __uninitialized_ram(v) v
+#ifndef __attribute_used__
 #define __attribute_used__ __attribute__((used))
+#endif
 #ifndef __force_inline
 #define __force_inline inline __attribute__((always_inline))
 #endif
@@ -81,7 +83,6 @@ void mdfw_wfi(void);
 #define __sev() mdfw_sev()
 #define __wfe() mdfw_wfe()
 #define __wfi() mdfw_wfi()
-static inline void __breakpoint(void) { abort(); }
 /* The SDK's multiply helpers: a 32-bit product, wrapping. */
 static inline int32_t __mul_instruction(int32_t a, int32_t b) {
   return (int32_t)((uint32_t)a * (uint32_t)b);
@@ -101,6 +102,7 @@ void panic(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)))
 __attribute__((noreturn)) static inline void panic_unsupported(void) {
   panic("not supported");
 }
+static inline void __breakpoint(void) { panic("a breakpoint"); }
 #define hard_assert(c) \
   do {                 \
     if (!(c)) panic("assertion failed: %s", #c); \
@@ -111,12 +113,16 @@ typedef uint64_t absolute_time_t;
 uint32_t time_us_32(void);
 uint64_t time_us_64(void);
 
-/* timer_hw->timerawl / timerawh read the emulated microsecond counter. */
+/* timer_hw->timerawl / timerawh read the emulated microsecond counter. A
+ * register is a call (runtime/pico.c), so that the clock moves on when a
+ * loop reads nothing else. */
 typedef struct {
-  volatile uint32_t timerawl;
-  volatile uint32_t timerawh;
+  volatile uint32_t timerawl, timerawh;
+  volatile uint32_t timelr, timehr;
 } mdfw_timer_hw_t;
-extern mdfw_timer_hw_t *timer_hw;
+mdfw_timer_hw_t *mdfw_timer_hw(void);
+#define timer_hw mdfw_timer_hw()
+#define timer0_hw mdfw_timer_hw()
 
 #ifdef __cplusplus
 }

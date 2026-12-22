@@ -3,68 +3,65 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: reboot.c
- * Description: The firmware reboot_test loads. At each power-on it puts
- *              what it finds of its last run in ROM4: its RAM (a counter
- *              and an initialised variable it changes), watchdog scratch
- *              0 and a count kept in flash. A ROM3 read of REBOOT_ASK
- *              makes it reboot through the watchdog.
+ * Description: The firmware reboot_test loads. At each start it notes
+ *              what it finds of its last run: its RAM (a counter and an
+ *              initialised variable it changes), watchdog scratch 0 and a
+ *              count kept in flash. A mark on the bus makes it reboot
+ *              through the watchdog.
  */
 #include <string.h>
 
 #include "hardware/flash.h"
 #include "hardware/watchdog.h"
 #include "mdfw.h"
+#include "pico/stdlib.h"
 
-/* ROM4 words, as reboot_test reads them. */
-#define REBOOT_RUNS 0    /* power-ons this RAM has seen */
-#define REBOOT_DATA 1    /* an initialised variable, as found */
-#define REBOOT_SCRATCH 2 /* watchdog scratch 0, counting power-ons */
-#define REBOOT_FLASH 3   /* a count of power-ons kept in flash */
-#define REBOOT_CAUSED 4  /* watchdog_caused_reboot() */
-#define REBOOT_ASK 0x1234
+extern bool romemul_start(const uint8_t *rom);
+extern int romemul_watchStart(uint32_t addr);
+extern uint32_t romemul_watchTake(int watch);
 
+#define REBOOT_MARK 0xE10u
 #define FLASH_AT 0x100000u
 
-static unsigned s_runs;
-static unsigned s_data = 7;
-static bool s_reboot;
+static uint8_t s_rom[4096] __attribute__((aligned(4096)));
 
-static void rom3_irq(void) {
-  uint16_t sample;
-  while (mdfw_rom3_pop(&sample)) {
-    if (sample == REBOOT_ASK) s_reboot = true;
-  }
+static unsigned s_runs;     /* starts this RAM has seen */
+static unsigned s_data = 7; /* an initialised variable */
+static struct {
+  unsigned data;            /* as found */
+  unsigned scratch;         /* counts the starts */
+  unsigned flash;           /* and so does this, in flash */
+  unsigned caused;          /* watchdog_caused_reboot() */
+} s_found;
+
+static repeating_timer_t s_timer;
+static bool on_timer(repeating_timer_t *rt) {
+  (void)rt;
+  panic("in a timer");
 }
 
-static int app_init(void) {
-  uint16_t *rom4 = mdfw_rom4();
-  rom4[REBOOT_RUNS] = (uint16_t)++s_runs;
-  rom4[REBOOT_DATA] = (uint16_t)s_data;
+static void app_main(void) {
+  if (mdfw_option_int("panic", 0)) { /* before it serves, and after a reboot */
+    if (!watchdog_caused_reboot()) watchdog_reboot(0, 0, 0);
+    add_repeating_timer_us(100, on_timer, NULL, &s_timer);
+    for (;;) sleep_ms(1);
+  }
+  s_runs++;
+  s_found.data = s_data;
   s_data = 99;
-  rom4[REBOOT_SCRATCH] = (uint16_t)++watchdog_hw->scratch[0];
-
+  s_found.scratch = ++watchdog_hw->scratch[0];
   uint8_t page[FLASH_PAGE_SIZE];
   memcpy(page, mdfw_flash + FLASH_AT, sizeof(page));
   page[0] = page[0] == 0xFF ? 1 : (uint8_t)(page[0] + 1);
   flash_range_erase(FLASH_AT, FLASH_SECTOR_SIZE);
   flash_range_program(FLASH_AT, page, sizeof(page));
-  rom4[REBOOT_FLASH] = page[0];
-
-  rom4[REBOOT_CAUSED] = watchdog_caused_reboot();
-  mdfw_rom3_set_irq(rom3_irq);
-  return 0;
+  s_found.flash = page[0];
+  s_found.caused = watchdog_caused_reboot();
+  romemul_start(s_rom);
+  const int mark = romemul_watchStart(REBOOT_MARK);
+  for (;;) {
+    if (romemul_watchTake(mark)) watchdog_reboot(0, 0, 0);
+  }
 }
 
-static bool app_poll(void) {
-  if (!s_reboot) return false;
-  s_reboot = false;
-  watchdog_reboot(0, 0, 0);
-  return false;
-}
-
-const mdfw_app_t mdfw_app = {
-    .name = MDFW_NAME,
-    .version = MDFW_VERSION,
-    .init = app_init,
-    .poll = app_poll,
-};
+const mdfw_app_t mdfw_app = {.name = MDFW_NAME, .version = MDFW_VERSION, .main = app_main};
