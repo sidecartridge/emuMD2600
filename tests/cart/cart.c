@@ -28,6 +28,7 @@
 #define NUMBER_AT 0xFE0u
 #define ANSWER_AT 0xFE1u
 #define COUNT_AT 0xFE2u
+#define HOTSPOT_READS_AT 0xFE3u
 #define HOTSPOTS_AT 0xFF4u
 
 static RomemulEntry s_banks[BANKS][ROMEMUL_ROM_SIZE] __attribute__((aligned(8192)));
@@ -49,6 +50,11 @@ static void fill(const uint8_t *rom) {
   for (uint32_t b = 0; b < BANKS; b++) {
     for (uint32_t i = 0; i < ROMEMUL_ROM_SIZE; i++) s_banks[b][i] = entry(rom[i]);
     for (uint32_t h = 0; h < BANKS; h++) s_banks[b][HOTSPOTS_AT + h] = 0; /* not driven */
+#ifdef VCSROM_MASK
+    s_banks[b][HOTSPOT_READS_AT] = entry(0xFF); /* the bus keeps the address's high byte */
+#else
+    s_banks[b][HOTSPOT_READS_AT] = 0;
+#endif
     const uint8_t number = (uint8_t)(b == 3 && mdfw_option_int("wrong", 0) ? 4 : b);
     s_banks[b][NUMBER_AT] = entry(number);
     s_banks[b][COMPLEMENT_AT] = entry((uint8_t)~number);

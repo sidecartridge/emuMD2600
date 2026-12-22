@@ -82,7 +82,7 @@ static void app_main(void) {
 const mdfw_app_t mdfw_app = {.name = "test", .version = "v0", .main = app_main};
 
 int main(int argc, char **argv) {
-  const char *sd = argc > 1 ? argv[1] : "/tmp/emumd-test";
+  const char *sd = argc > 1 ? argv[1] : "/tmp/emumd2600-test";
   char path[1024];
   mkdir(sd, 0777);
   snprintf(path, sizeof(path), "%s/Rott", sd);

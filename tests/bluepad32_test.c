@@ -156,7 +156,7 @@ static void poll_at(uint64_t us) {
 }
 
 int main(int argc, char **argv) {
-  const char *dir = argc > 1 ? argv[1] : "/tmp/emumd-bluepad32-test";
+  const char *dir = argc > 1 ? argv[1] : "/tmp/emumd2600-bluepad32-test";
   mkdir(dir, 0777);
   char path[1024], options[1100];
   snprintf(path, sizeof(path), "%s/pads.txt", dir);

@@ -42,11 +42,11 @@ It works on macOS and Linux. On Windows, use WSL2.
    make -C examples/hello run
    ```
 
-   Or with none, and look at `last.png`:
+   Or with none, and look at `build/last.png`:
 
    ```sh
    make
-   tools/mdfw run --tv pal --headless --frames 300 --screenshot last.png \
+   tools/mdfw run --tv pal --headless --frames 300 --screenshot build/last.png \
        examples/hello/build/hello.mdfw
    ```
 

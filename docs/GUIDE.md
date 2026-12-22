@@ -39,12 +39,14 @@ tools/mdfw run --tv pal tests/rom/bars-pal.bin
 tools/mdfw run --tv pal --headless --frames 600 --screenshot last.png tests/rom/bars-pal.bin
 ```
 
-`--tv` is required: Stella guesses the standard by running the ROM first and
+`--tv` is required, here or as `tv = pal` in `[run]` of the `mdfw.ini` in the
+current folder: Stella guesses the standard by running the ROM first and
 then resetting it, which a board on the bus would notice.
 
 `--headless` opens no window and no sound device, does not follow real time,
 ignores your Stella settings and uses a fixed random seed, so the same run
-gives the same picture. `--log FILE` keeps what Stella says, and `--timeout N`
+gives the same picture. It runs `--frames N` frames (500), and `--screenshot FILE`
+saves the last one. `--log FILE` keeps what Stella says, and `--timeout N`
 stops it after N seconds. With no file named, `mdfw run` builds what `mdfw.ini`
 says and runs that. Anything after `--` goes to Stella as it is:
 `-- -resetat 20`, for one, switches the console off and on after frame 20.
@@ -134,6 +136,7 @@ emu/emumd2600/tools/mdfw skill install   # for coding agents, if you use them
 
 | Command | |
 | --- | --- |
+| (`mdfw` is `emu/emumd2600/tools/mdfw`) | |
 | `mdfw init [DIR]` | add `mdfw.ini` and the glue file |
 | `mdfw build` | build the `.mdfw` that `mdfw.ini` describes, in `build/` |
 | `mdfw run [FILE]` | run a ROM or a `.mdfw`; with no file, build and run `mdfw.ini`'s |
@@ -149,7 +152,15 @@ emu/emumd2600/tools/mdfw skill install   # for coding agents, if you use them
 3. `mdfw build`. If a function is undefined, a source that you left out has it:
    add it, or define a stand-in.
 
-`mdfw init` writes every key of `mdfw.ini` with its explanation. Besides:
+With no firmware yet, copy `firmware` and `rom` from `examples/hello`, and its
+`[sources]` and `[compile]`. The 2600 program is `rom/hello.asm`. `rom/Makefile`
+assembles it, with DASM or the Atari 2600 toolkit's container, into the header
+that `main.c` includes.
+
+`mdfw init` writes the keys of `mdfw.ini` with their explanation. It leaves out
+three: `build_dir` in `[firmware]` (`build/mdfw`), `ldflags` in `[compile]`, and
+`stella` in `[run]`, another Stella to run. With no `uuid`, a `uuid.txt` beside
+`mdfw.ini` is read. Besides:
 
 - **Headers** are looked for in your `shims`, then in the runtime's own (the Pico
   SDK, FatFs, `debug.h`), then in your `include` folders. A header that includes
@@ -174,6 +185,8 @@ tools/mdfw build -f examples/hello/mdfw.ini
 tools/mdfw run --tv pal --headless --frames 300 -O select=1000,2000 -O up=3000 \
     --screenshot last.png --report last.json examples/hello/build/hello.mdfw
 ```
+
+UP reboots the example, so its `s_presses` counts from 0 again.
 
 | Option | |
 | --- | --- |
@@ -223,8 +236,8 @@ time. `runtime/turns.h` has the rules.
 | Booster's settings | made if the flash has none: `BOOT_FEATURE` is `mdfw.ini`'s `uuid`, `TV_STANDARD` is `--tv`'s |
 | A jump to Booster | the run ends with status 10. In a build for a computer the app calls `poweronHostJump(stackTop, resetHandler)`, which the runtime has |
 | Pins | all 48, low unless driven, pulled up or pressed. The port's have what is on the bus |
-| Buttons | SELECT, UP and DOWN, by reads and by the interrupts of their edges |
-| LEDs | each change of EMUL and VOL is in the log with its time; the report has `mdfw.emul_led` and `mdfw.emul_led_changes`, and the same for `vol` |
+| Buttons | SELECT (GPIO 1), UP (22) and DOWN (31), high while pressed, by reads and by the interrupts of their edges |
+| LEDs | each change of EMUL (GPIO 4) and VOL (5) is in the log with its time; the report has `mdfw.emul_led` and `mdfw.emul_led_changes`, and the same for `vol` |
 | `printf` | goes to the log |
 
 **A power-on** gives the firmware fresh variables, zeros in the watchdog's
@@ -289,8 +302,13 @@ computer, so its `localhost:8000` is `http://10.0.2.2:8000/` there.
 - lwIP's HTTP client leaves `altcp_recved()` to your `recv_fn`: without it, a page
   larger than `TCP_WND` stops half way, as on the board.
 
-`examples/wifi` fetches a page and shows its HTTP status on the TV: see its
-Makefile.
+`examples/wifi` fetches a page and shows its HTTP status on the TV:
+
+```sh
+tools/mdfw build -f examples/wifi/mdfw.ini
+tools/mdfw run --tv pal --headless --frames 300 --screenshot last.png \
+    -O url=http://10.0.2.2:8000/ examples/wifi/build/wi-fi.mdfw
+```
 
 ### Bluetooth controllers
 

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 GOODDATA LABS SL
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Assembles the 2600 program with DASM. hello_rom.h is committed, so this is
 # needed only after changing it: make DASM="vcs2600 dasm" uses the Atari 2600
 # toolkit's container, at this version.

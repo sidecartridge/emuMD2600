@@ -469,7 +469,10 @@ def build(proj, verbose=False, jobs=None, clean=False):
     r = subprocess.run(link, capture_output=True, text=True)
     if r.returncode:
         sys.stderr.write(r.stdout + r.stderr)
-        if "ndefined" in r.stderr:
+        if re.search(r""""_main", referenced|undefined reference to [`']main'""", r.stderr):
+            sys.stderr.write("\nmdfw: there is no main(): list the firmware's main.c in"
+                             " mdfw.ini's [sources].\n")
+        elif "ndefined" in r.stderr:
             sys.stderr.write(
                 "\nmdfw: the firmware calls functions the runtime does not provide.\n"
                 "Leave the sources that set up hardware out of mdfw.ini, and define\n"

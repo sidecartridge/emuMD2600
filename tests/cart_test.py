@@ -92,7 +92,7 @@ def check_right(app, tv="pal"):
 
 def check_wrong(app, option, sticky):
     def check(tmp):
-        rom, v, _ = run(tmp, app, option, variant="-wrong", frames=30)
+        rom, v, _ = run(tmp, app, option, variant="-" + option, frames=30)
         assert rom[:2] == (0x5A, sticky), (rom, v)
     return check
 

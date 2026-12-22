@@ -16,7 +16,7 @@ all:
 	$(MDFW) build
 
 run: all
-	$(MDFW) run --tv $(TV) $(if $(URL),-O url=$(URL)) build/wi-fi.mdfw
+	$(MDFW) run --tv $(TV) $(if $(URL),-O 'url=$(URL)') build/wi-fi.mdfw
 
 clean:
 	rm -rf build

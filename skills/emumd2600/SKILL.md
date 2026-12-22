@@ -23,7 +23,7 @@ warns that Stella is from another version, run it again.
 
 ## Make a firmware build
 
-1. `mdfw init` writes `mdfw.ini`, with every key explained, and the glue.
+1. `mdfw init` writes `mdfw.ini`, with its keys explained, and the glue.
 2. List the sources, `main.c` included. Leave out `romemul.c`, `hw_config.c`, the SD
    driver, lwIP, the CYW43 driver, Bluepad32 and BTstack.
 3. `mdfw build`, and fix what it says:
@@ -55,7 +55,8 @@ mdfw run --headless --tv pal --frames 300 --timeout 120 \
 - Exit status 0 is only that every frame ran. 10 is a jump to Booster, 11 a drive
   against the 6507's write, 12 a firmware that failed. The guide has them all.
 - Without `--sd DIR` there is no microSD card.
-- Buttons: `-O select=1000,2000`, `up=`, `down=`, in milliseconds. For the
+- Buttons: `-O select=1000,2000`, `up=`, `down=`, in milliseconds. A key that is
+  misspelt, or a time after the last frame, does nothing and says nothing. For the
   joysticks and the console's switches, `--script FILE`.
 - `--record film.avi` films it.
 - The same command gives the same run, unless it uses the network. Compare

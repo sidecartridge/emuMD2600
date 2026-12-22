@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: dma.c
- * Description: The RP2040's DMA, as far as a host can have it
+ * Description: The RP2350's DMA, as far as a host can have it
  *              (hardware/dma.h): channels to claim, and memory-to-memory
  *              transfers, done at once when started.
  */

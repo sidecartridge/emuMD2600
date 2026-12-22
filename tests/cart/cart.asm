@@ -6,6 +6,7 @@
 ;   $FFF4-$FFFB  a read switches to bank 0-7
 ;   $FFE0, $F800 the bank's number, and its complement
 ;   $FFE1        the board's answer to the last byte: the byte EOR $5A
+;   $FFE3        what a read of $FFF4-$FFFB gives
 ;   $FFE2        how many banks there are: 0, do not switch
 ;   $FD00-$FDFF  a read sends the board the low byte of the address
 ;   $FA00-$FAFF  the same for the inputs, three a frame after the byte above:
@@ -80,6 +81,8 @@ bank    stx TMP
         and #7
         tay
         lda $FFF4,y
+        cmp $FFE3
+        bne wrong
         cpy $FFE0
         bne wrong
         tya

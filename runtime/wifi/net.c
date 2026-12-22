@@ -244,7 +244,7 @@ bool mdfw_net_start(void) {
   inet_pton(AF_INET, "10.0.2.2", &cfg.vhost);
   inet_pton(AF_INET, "10.0.2.15", &cfg.vdhcp_start);
   inet_pton(AF_INET, "10.0.2.3", &cfg.vnameserver);
-  cfg.vhostname = "emumd";
+  cfg.vhostname = "emumd2600";
   cfg.if_mtu = 1500;
   cfg.if_mru = 1500;
   s_slirp = slirp_new(&cfg, &s_callbacks, NULL);

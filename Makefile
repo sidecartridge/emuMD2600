@@ -152,6 +152,4 @@ stella:
 	stella/build-stella.sh
 
 clean:
-	rm -rf build/runtime_test build/main_test build/board_test build/banks_test* \
-		build/banks_mask_test* build/channel_test build/bluepad32_test \
-		build/test-sd build/test-pads examples/*/build
+	rm -rf build examples/*/build tests/*/build

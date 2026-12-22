@@ -8,7 +8,7 @@ mdfw stella first, and libslirp: without it there is nothing to check. With
 WIFI_TEST_INTERNET=1 it looks a name up and fetches from the internet too.
 
   wifi_test.py             the checks
-  wifi_test.py --store     store the picture, to look at before committing
+  wifi_test.py --store     store the pictures, to look at before committing
 """
 import fcntl
 import http.client
@@ -27,6 +27,7 @@ from run_test import HERE, MDFW, check_all, png
 
 WIFI = os.path.join(HERE, "..", "examples", "wifi")
 PICTURE = os.path.join(WIFI, "wifi-pal.png")
+NTSC_404 = os.path.join(WIFI, "wifi-ntsc-404.png")
 LINE = b"abcdefghijklmnopqrstuvwxyzabcdefghijklm\n"
 PAGES = {
     "/small": (200, b"Hello from this computer\n"),
@@ -71,9 +72,9 @@ def serve():
     return "http://10.0.2.2:%d" % listener.getsockname()[1]
 
 
-def run(tmp, name, *options, frames=200):
+def run(tmp, name, *options, frames=200, tv="pal"):
     report, shot = os.path.join(tmp, name + ".json"), os.path.join(tmp, name + ".png")
-    cmd = [MDFW, "run", "--headless", "--timeout", "90", "--tv", "pal", "--frames", str(frames),
+    cmd = [MDFW, "run", "--headless", "--timeout", "90", "--tv", tv, "--frames", str(frames),
            "--report", report, "--screenshot", shot]
     for o in options:
         cmd += ["-O", o]
@@ -82,7 +83,7 @@ def run(tmp, name, *options, frames=200):
     assert r.returncode == 0, "status %d:\n%s" % (r.returncode, r.stdout)
     with open(report) as f:
         j = json.load(f)
-    assert j["ram"][0] == 0xA5 and set(j["lines"][2:]) == {312}, "the program did not run on"
+    assert j["ram"][0] == 0xA5 and set(j["lines"][2:]) == {262 if tv == "ntsc" else 312}, "the program did not run on"
     v = j["variables"]
     return (v["s_answers"], v["s_status"], v["s_bytes"]), shot, r.stdout
 
@@ -100,6 +101,12 @@ def page(path):
 def check_picture(tmp):
     _, shot, _ = run(tmp, "picture", "url=" + SERVER + "/small")
     assert png(shot) == png(PICTURE), "not the stored picture"
+
+
+def check_ntsc(tmp):
+    got, shot, said = run(tmp, "ntsc", "url=" + SERVER + "/none", tv="ntsc")
+    assert got == (1, 404, 9), (got, said)
+    assert png(shot) == png(NTSC_404), "not the stored picture"
 
 
 def check_select(tmp):
@@ -155,6 +162,7 @@ CHECKS = [
     ("a page, then a reset", page("/reset")),
     ("a page that is not there", page("/none")),
     ("the picture", check_picture),
+    ("a page that is not there, NTSC", check_ntsc),
     ("SELECT fetches again", check_select),
     ("the device's own page", check_own_page),
     ("a network that refuses", check_refused),
@@ -177,6 +185,7 @@ def main():
         return check_all("wifi_test", CHECKS)
     with tempfile.TemporaryDirectory(prefix="mdfw-test-") as tmp:
         os.replace(run(tmp, "store", "url=" + SERVER + "/small")[1], PICTURE)
+        os.replace(run(tmp, "store", "url=" + SERVER + "/none", tv="ntsc")[1], NTSC_404)
     return 0
 
 
