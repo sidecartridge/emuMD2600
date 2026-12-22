@@ -54,6 +54,9 @@ enum {
 bool mdfw_idle(unsigned source);
 /* The source has something: the cores that polled it have their turn. */
 void mdfw_wake(unsigned source);
+/* A variable that a loop may be looking at has changed: the cores that wait in
+ * an idle poll, of anything, have their turn. A sleep goes on. */
+void mdfw_wake_idle(void);
 
 /* A read of the clock. It does not end a turn, as most are in the middle of
  * something, but a loop that does nothing else does. */

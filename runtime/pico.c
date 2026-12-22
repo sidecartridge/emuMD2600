@@ -8,6 +8,7 @@
  *              board ID and random numbers.
  */
 
+#include "engine.h"
 #include "hardware/clocks.h"
 #include "hardware/structs/m33.h"
 #include "hardware/structs/sio.h"
@@ -47,6 +48,11 @@ mdfw_timer_hw_t *mdfw_timer_hw(void) {
 
 static mdfw_m33_hw_t s_m33_hw;
 mdfw_m33_hw_t *mdfw_m33_hw(void) {
+  uint32_t scripted;
+  if (mdfw_channel_counter(&scripted)) {
+    s_m33_hw.dwt_cyccnt = scripted;
+    return &s_m33_hw;
+  }
   mdfw_clock_read();
   const uint64_t c = mdfw_cycles_up(), hz = mdfw_clock_hz(), sys = clock_get_hz(clk_sys);
   s_m33_hw.dwt_cyccnt = (uint32_t)(c / hz * sys + c % hz * sys / hz);
@@ -54,11 +60,17 @@ mdfw_m33_hw_t *mdfw_m33_hw(void) {
 }
 
 /* The pins as registers. In a firmware for this board each use is a loop
- * that follows the bus faster than its cycles, which the engine's model
- * stands for: the core that enters one stays there. */
+ * that follows the bus faster than its cycles, which the runtime's models
+ * stand for: the core that enters one stays there. */
 mdfw_sio_hw_t *mdfw_sio_hw(void) {
   static mdfw_sio_hw_t s_sio_hw;
+  uint32_t scripted;
+  if (mdfw_channel_pins(&scripted)) {
+    s_sio_hw.gpio_in = scripted;
+    return &s_sio_hw;
+  }
   if (mdfw_turn_self() == MDFW_CONSOLE) return &s_sio_hw;
+  mdfw_channel_loop();
   mdfw_log("core %u reads the pins' registers itself: that loop is modelled, not run", get_core_num());
   mdfw_wait_forever();
 }

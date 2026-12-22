@@ -1,0 +1,94 @@
+/*
+ * Copyright (C) 2026 GOODDATA LABS SL
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * File: channel.c
+ * Description: The command channel's capture, for a firmware that has a
+ *              channel.h and VCSROM_CHANNEL: the 6507 sends a byte by reading
+ *              an address of a page. On the board core 1 reads the pins many
+ *              times a cycle and takes one byte from each stay on the pages,
+ *              once the address has held for 300 ns. Here core 1 has its turn
+ *              in a stay's first cycle, and the firmware's own
+ *              channel_captureStay() is called once, with pins and a cycle
+ *              counter that change as it reads them: the address held for a
+ *              cycle, and then gone.
+ *
+ *              A stay lasts while the address is on the pages, whichever it
+ *              is, and is lost if core 1 is busy all through it. The lines
+ *              settling, and so a stay that is too short, are not here.
+ */
+#include "engine.h"
+#include "hardware/clocks.h"
+#include "pico.h"
+#include "turns.h"
+
+#if defined(VCSROM_CHANNEL) && (VCSROM_CHANNEL != 0) && __has_include("channel.h")
+#include "channel.h"
+#endif
+
+#ifdef CHANNEL_PAGE_MASK /* private-firmware's, not another channel.h */
+
+static uint32_t s_pins; /* A0-A11 and CE, as the firmware reads them */
+static bool s_on_page, s_taken;
+/* channel_captureStay()'s reads so far: of the pins, of the counter. */
+static bool s_capturing;
+static unsigned s_pin_reads;
+
+void mdfw_channel_reset(void) { s_on_page = s_taken = s_capturing = false; }
+
+void mdfw_channel_cycle(uint16_t addr) {
+  s_pins = (uint32_t)(addr & 0xFFFu) << ADDR_GPIO_BASE | (uint32_t)(addr >> 12 & 1u) << CE_GPIO;
+  s_on_page = channel_onWindow(s_pins);
+  if (!s_on_page) s_taken = false;
+}
+
+static bool waiting(void *arg) {
+  (void)arg;
+  return s_on_page && !s_taken;
+}
+bool mdfw_channel_waiting(void) { return waiting(NULL); }
+
+void mdfw_channel_take(void) {
+  s_taken = true;
+  s_capturing = true;
+  s_pin_reads = 0;
+  channel_captureStay(s_pins, 0);
+  s_capturing = false;
+  mdfw_wake_idle(); /* core 0 looks for the byte in a variable */
+}
+
+bool mdfw_channel_pins(uint32_t *pins) {
+  if (!s_capturing || mdfw_turn_self() != 1) return false;
+  *pins = s_pin_reads++ == 0 ? s_pins : 0;
+  return true;
+}
+
+bool mdfw_channel_counter(uint32_t *cycles) {
+  if (!s_capturing || mdfw_turn_self() != 1) return false;
+  *cycles = clock_get_hz(clk_sys) / mdfw_clock_hz(); /* since the stay began */
+  return true;
+}
+
+void mdfw_channel_loop(void) {
+  if (mdfw_turn_self() != 1) return;
+  for (;;) {
+    mdfw_wait(waiting, NULL, MDFW_NEVER);
+    mdfw_channel_take();
+  }
+}
+
+#else
+void mdfw_channel_reset(void) {}
+void mdfw_channel_cycle(uint16_t addr) { (void)addr; }
+bool mdfw_channel_waiting(void) { return false; }
+void mdfw_channel_take(void) {}
+bool mdfw_channel_pins(uint32_t *pins) {
+  (void)pins;
+  return false;
+}
+bool mdfw_channel_counter(uint32_t *cycles) {
+  (void)cycles;
+  return false;
+}
+void mdfw_channel_loop(void) {}
+#endif

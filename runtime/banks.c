@@ -69,9 +69,11 @@ void mdfw_banks_cycle(uint16_t addr) {
   }
 }
 
-static bool reported(void *arg) {
+static bool reported(void) { return s_watcher[0].count || s_watcher[1].count; }
+/* A counter's loop does not look at the command channel's pages. */
+static bool something(void *arg) {
   (void)arg;
-  return s_watcher[0].count || s_watcher[1].count;
+  return reported() || (mdfw_channel_waiting() && !s_scheme->counter);
 }
 
 /* The next report's bank, mapped; group 0's first. */
@@ -109,7 +111,7 @@ static void page_work(uint32_t bank) {
   vcsromPageWork.lastCycles = took;
   if (took > vcsromPageWork.maxCycles) vcsromPageWork.maxCycles = took;
   vcsromPageWork.calls++;
-  if (reported(NULL)) vcsromPageWork.late++;
+  if (reported()) vcsromPageWork.late++;
 }
 #else
 static void page_work(uint32_t bank) { (void)bank; }
@@ -117,8 +119,9 @@ static void page_work(uint32_t bank) { (void)bank; }
 
 static void core1(void) {
   for (;;) {
-    mdfw_wait(reported, NULL, MDFW_NEVER);
-    page_work(switch_bank());
+    mdfw_wait(something, NULL, MDFW_NEVER);
+    if (reported()) page_work(switch_bank());
+    else mdfw_channel_take();
   }
 }
 
@@ -147,7 +150,7 @@ bool banks_start(const void *banks, const BankScheme *scheme) {
   s_machines += scheme->groups;
   s_group_bits = scheme->groupBits;
 #if defined(VCSROM_CHANNEL) && (VCSROM_CHANNEL != 0)
-  mdfw_log("banks_start: the banks switch, but the command channel hears nothing: it is not modelled");
+  if (scheme->counter) mdfw_log("banks_start: %s's loop does not hear the command channel", scheme->name);
 #endif
   memset(s_watcher, 0, sizeof(s_watcher));
   for (uint32_t g = 0; g < scheme->groups; g++) {

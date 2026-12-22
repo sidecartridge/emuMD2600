@@ -146,6 +146,46 @@ static void fw_clock(void) {
   s_step = 4;
 }
 
+/* A variable changes: a core in an idle poll sees it at once, whatever it
+ * polled, one in a loop on the clock too, and one that sleeps does not. */
+static volatile unsigned s_variable, s_saw;
+static void fw_idle_tight(void) {
+  serve();
+  for (;;) {
+    s_saw = s_variable;
+    tight_loop_contents();
+  }
+}
+static void fw_idle_clock(void) {
+  serve();
+  for (;;) {
+    s_saw = s_variable;
+    (void)time_us_32();
+  }
+}
+static void fw_idle_sleep(void) {
+  serve();
+  for (;;) {
+    s_saw = s_variable;
+    sleep_us(500);
+  }
+}
+static void check_wake_idle(void) {
+  static void (*const loops[])(void) = {fw_idle_tight, fw_idle_clock, fw_idle_sleep};
+  for (int i = 0; i < 3; i++) {
+    s_variable = s_saw = 0;
+    start(loops[i], "");
+    /* Not each time where the loop looks again by itself. */
+    for (unsigned n = 1; n <= 20; n++) {
+      s_variable = n;
+      mdfw_wake_idle();
+      console_cycle(0x80, 0, 0);
+      CHECK(i == 2 ? s_saw == 0 : s_saw == n);
+    }
+    stop();
+  }
+}
+
 static void check_clock(void) {
   s_step = 0;
   start(fw_clock, "");
@@ -756,6 +796,7 @@ int main(int argc, char **argv) {
   check_follow("every_cycle=1");
   check_loop("", false);
   check_loop("every_cycle=1", true);
+  check_wake_idle();
   check_clock();
   check_waits();
   check_power_off();

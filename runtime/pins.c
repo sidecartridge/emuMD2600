@@ -20,12 +20,6 @@
 #include "turns.h"
 
 /* The board's pins, unless its header (mdfw.ini's board) says otherwise. */
-#ifndef ADDR_GPIO_BASE
-#define ADDR_GPIO_BASE 6 /* A0 */
-#endif
-#ifndef CE_GPIO
-#define CE_GPIO 30 /* A12 */
-#endif
 #ifndef DATA_GPIO_BASE
 #define DATA_GPIO_BASE 32 /* D0 */
 #endif

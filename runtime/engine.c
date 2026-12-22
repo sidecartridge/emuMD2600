@@ -62,6 +62,7 @@ void mdfw_engine_reset(void) {
   s_data = 0;
   s_switched = false;
   mdfw_banks_reset();
+  mdfw_channel_reset();
 }
 
 uint16_t mdfw_engine_addr(void) { return s_addr; }
@@ -85,6 +86,7 @@ bool mdfw_engine_live(void) { return s_rom != NULL; }
 void mdfw_engine_cycle(uint16_t addr) {
   s_addr = addr;
   mdfw_banks_cycle(addr);
+  mdfw_channel_cycle(addr);
   if (!(addr & CE)) return;
   const uint64_t now = mdfw_cycle();
   for (int i = 0; i < WATCHERS; i++) {
