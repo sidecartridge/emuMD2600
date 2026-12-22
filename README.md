@@ -121,12 +121,12 @@ In a window:
 make -C examples/hello run
 ```
 
-Or with none, and look at `build/last.png`:
+Or with none, and look at `examples/hello/build/last.png`:
 
 ```sh
 make
-tools/mdfw run --tv pal --headless --frames 300 --screenshot build/last.png \
-    examples/hello/build/hello.mdfw
+tools/mdfw run --tv pal --headless --frames 300 \
+    --screenshot examples/hello/build/last.png examples/hello/build/hello.mdfw
 ```
 
 Then change [`examples/hello/firmware/main.c`](examples/hello/firmware/main.c), which is
