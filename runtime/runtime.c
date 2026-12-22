@@ -1,0 +1,470 @@
+/*
+ * Copyright (C) 2026 Neil Rackett
+ * Copyright (C) 2026 GOODDATA LABS SL
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * File: runtime.c
+ * Description: The plugin side: the emumd2600_plugin_v1 entry point
+ *              (emumd2600_plugin.h) wrapped around a firmware's mdfw_app
+ *              (mdfw.h). Each bus cycle of the 6507 moves the clock on, is
+ *              answered by the engine's model (engine.c), and then the
+ *              firmware's cores have their turns (turns.c).
+ */
+
+#include <setjmp.h>
+#include <stdarg.h>
+
+#include "engine.h"
+#include "mdfw.h"
+#include "pico.h"
+#include "runtime.h"
+#include "turns.h"
+
+/* ------------------------------------------------------------------ */
+/* State                                                                */
+/* ------------------------------------------------------------------ */
+
+static const emumd2600_host_t *s_host;
+static bool s_on, s_ended, s_reboot_pending;
+static uint64_t s_reboot_at = MDFW_NEVER; /* asked for: the cycle it starts */
+static uint64_t s_reboot_delay;           /* the cycles watchdog_update() gives it again */
+static uint64_t s_boot_at MDFW_KEEP;      /* pending: the cycle the board is back */
+static bool s_count_contentions; /* and do not end the run */
+static bool s_started; /* init is over, and it returned s_init_rc */
+static int s_init_rc;
+
+static char s_options[4096];
+static char s_sd_root[1024];
+
+/* The board's cycle is the emulator's plus this: it is powered on before the
+ * 6507 starts. Kept across a reboot, as the counts are (ram.c). */
+static uint64_t s_ahead MDFW_KEEP;
+static uint64_t s_contentions MDFW_KEEP;
+static uint64_t s_served MDFW_KEEP; /* a hash of every cycle and its answer */
+
+bool mdfw_runtime_halted(void) { return s_ended || s_reboot_pending; }
+
+/* ------------------------------------------------------------------ */
+/* Logging                                                              */
+/* ------------------------------------------------------------------ */
+
+static char s_line[1024];
+static size_t s_line_len;
+
+/* Collect text into whole lines: DPRINTF output often arrives in pieces. */
+static void log_text(const char *text) {
+  for (const char *p = text; *p; p++) {
+    if (*p == '\n' || s_line_len == sizeof(s_line) - 1) {
+      s_line[s_line_len] = 0;
+      if (s_host && s_host->log) {
+        char out[1100];
+        snprintf(out, sizeof(out), "%s: %s", mdfw_app.name ? mdfw_app.name : "MD",
+                 s_line);
+        s_host->log(out);
+      } else {
+        fprintf(stderr, "%s\n", s_line);
+      }
+      s_line_len = 0;
+      if (*p == '\n') continue;
+    }
+    if (*p != '\r') s_line[s_line_len++] = *p;
+  }
+}
+
+static void log_v(const char *fmt, va_list ap) {
+  char buf[2048];
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  log_text(buf);
+}
+
+/* A last line that the firmware did not end. */
+static void log_end(void) {
+  if (s_line_len) log_text("\n");
+}
+
+void mdfw_runtime_print(const char *text) { log_text(text); }
+
+void mdfw_log(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  log_v(fmt, ap);
+  va_end(ap);
+  /* mdfw_log is for whole messages; end the line if the caller did not. */
+  if (fmt[0] && fmt[strlen(fmt) - 1] != '\n') log_text("\n");
+}
+
+bool mdfw_verbose(void) { return s_host && s_host->verbose; }
+
+void mdfw_debug(const char *fmt, ...) {
+  if (!mdfw_verbose()) return;
+  va_list ap;
+  va_start(ap, fmt);
+  log_v(fmt, ap);
+  va_end(ap);
+}
+
+/* The first one is what the report says. */
+static void end_run(int code, const char *why) {
+  log_end();
+  s_ended = true;
+  if (s_host && s_host->end_run) s_host->end_run(code, why);
+}
+
+static void fault_v(const char *what, const char *fmt, va_list ap) {
+  char why[500];
+  const int n = snprintf(why, sizeof(why), "%s", what);
+  vsnprintf(why + n, sizeof(why) - (size_t)n, fmt, ap);
+  mdfw_log("%s", why);
+  end_run(EMUMD2600_END_FAULT, why);
+}
+
+void mdfw_runtime_fault(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  fault_v("", fmt, ap);
+  va_end(ap);
+}
+
+/* On the emulator's thread (a timer's callback) a panic leaves the bus call.
+ * _setjmp, as macOS's setjmp makes system calls, and this is once a cycle. */
+/* Kept across a reboot, which happens inside one. */
+static jmp_buf s_leave MDFW_KEEP;
+static bool s_can_leave MDFW_KEEP;
+
+static __attribute__((noreturn)) void leave(void) {
+  if (mdfw_turn_self() != MDFW_CONSOLE) mdfw_wait_forever();
+  if (s_can_leave) _longjmp(s_leave, 1);
+  abort();
+}
+
+void panic(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  fault_v("panic: ", fmt, ap);
+  va_end(ap);
+  leave();
+}
+
+void poweronHostJump(uint32_t stackTop, uint32_t resetHandler) {
+  char why[120];
+  snprintf(why, sizeof(why), "the app entered Booster (stack 0x%08x, reset 0x%08x)",
+           (unsigned)stackTop, (unsigned)resetHandler);
+  mdfw_log("%s", why);
+  end_run(EMUMD2600_END_BOOSTER, why);
+  leave();
+}
+
+/* ------------------------------------------------------------------ */
+/* Options                                                              */
+/* ------------------------------------------------------------------ */
+
+const char *mdfw_option(const char *key) {
+  static char value[1024];
+  const size_t klen = strlen(key);
+  const char *p = s_options;
+  /* The last one given wins; a bare "key" means "1". They come one per
+   * line, or separated by semicolons, so either ends one. */
+  const char *found = NULL;
+  size_t found_len = 0;
+  while (*p) {
+    const size_t len = strcspn(p, "\n;");
+    const char *eol = p[len] ? p + len : NULL;
+    if (len > klen && p[klen] == '=' && strncmp(p, key, klen) == 0) {
+      found = p + klen + 1;
+      found_len = len - klen - 1;
+    } else if (len == klen && strncmp(p, key, klen) == 0) {
+      found = "1";
+      found_len = 1;
+    }
+    p += len + (eol ? 1 : 0);
+  }
+  if (!found) return NULL;
+  if (found_len >= sizeof(value)) found_len = sizeof(value) - 1;
+  memcpy(value, found, found_len);
+  value[found_len] = 0;
+  return value;
+}
+
+int mdfw_option_int(const char *key, int def) {
+  const char *v = mdfw_option(key);
+  if (!v || !*v) return def;
+  char *end = NULL;
+  const long n = strtol(v, &end, 0);
+  return (end && *end == 0) ? (int)n : def;
+}
+
+const char *mdfw_sd_root(void) { return s_sd_root; }
+
+/* ------------------------------------------------------------------ */
+/* The firmware                                                         */
+/* ------------------------------------------------------------------ */
+
+/* Replaced by runtime/wifi in a firmware built with Wi-Fi. */
+__attribute__((weak)) void mdfw_runtime_async_turn(void) {}
+__attribute__((weak)) void mdfw_runtime_wifi_pace(uint64_t now_us) { (void)now_us; }
+__attribute__((weak)) void mdfw_runtime_wifi_power_off(void) {}
+/* And by runtime/bluepad32 in one built with Bluetooth. */
+__attribute__((weak)) void mdfw_runtime_bt_poll(void) {}
+__attribute__((weak)) void mdfw_runtime_bt_power_off(void) {}
+
+/* Core 0: all of the firmware's main(). */
+static void core0(void) {
+  s_init_rc = mdfw_app.init ? mdfw_app.init() : 0;
+  s_started = true;
+  if (s_init_rc != 0) {
+    mdfw_log("the firmware did not start (%d)", s_init_rc);
+    return;
+  }
+  if (mdfw_app.main) {
+    mdfw_app.main();
+    mdfw_log("the firmware's main() returned");
+    return;
+  }
+  while (mdfw_app.poll) {
+    if (!mdfw_app.poll()) {
+      mdfw_idle(MDFW_POLL_APP);
+    } else if (mdfw_app.after_poll) {
+      mdfw_app.after_poll();
+    }
+  }
+}
+
+/* What is not a core's, as often as a line of the picture. */
+#define BACKGROUND_CYCLES 64u
+#define PACE_CYCLES (1u << 14)
+static void background(void) {
+  if (mdfw_cycle() % BACKGROUND_CYCLES || mdfw_runtime_halted() ||
+      mdfw_runtime_irqs_off()) {
+    return;
+  }
+  mdfw_runtime_async_turn();
+  if (mdfw_app.main && mdfw_app.poll && s_started) mdfw_app.poll();
+  if (mdfw_cycle() % PACE_CYCLES == 0) mdfw_runtime_wifi_pace(mdfw_time_us());
+}
+
+/* The firmware starts: from power-on (cold) or from its own reboot. */
+static void boot(const emumd2600_host_t *host, bool cold) {
+  mdfw_runtime_ram_power_on(); /* first, before anything is set */
+  s_host = host;
+  snprintf(s_options, sizeof(s_options), "%s", host->options ? host->options : "");
+  snprintf(s_sd_root, sizeof(s_sd_root), "%s", host->sd_dir ? host->sd_dir : "");
+  /* No folder is no card. No trailing slash: firmware paths start with one. */
+  size_t n = strlen(s_sd_root);
+  while (n > 1 && s_sd_root[n - 1] == '/') s_sd_root[--n] = 0;
+
+  /* What a test built as one program still holds from its last run. */
+  s_ended = s_reboot_pending = s_started = false;
+  s_reboot_at = MDFW_NEVER;
+  s_init_rc = 0;
+  const char *contention = mdfw_option("contention");
+  s_count_contentions = contention && strcmp(contention, "count") == 0;
+  mdfw_turns_power_on(host->clock_hz, mdfw_option_int("every_cycle", 0) != 0, cold);
+  if (cold) mdfw_runtime_random_seed(host->seed);
+  if (cold) mdfw_runtime_ram_noise(host->seed);
+  if (mdfw_runtime_ram_incomplete()) mdfw_runtime_fault("the firmware's variables could not all be saved");
+  mdfw_engine_reset();
+  mdfw_runtime_pins_power_on(cold);
+  mdfw_runtime_watchdog_power_on(cold);
+  mdfw_runtime_flash_power_on();
+  mdfw_runtime_fatfs_reset();
+  s_on = true;
+  mdfw_core_start(0, core0);
+}
+
+static void shut_down(void) {
+  if (!s_on) return;
+  if (mdfw_app.shutdown) mdfw_app.shutdown();
+  log_end();
+  s_on = false;
+  mdfw_core_stop(0);
+  mdfw_runtime_multicore_stop();
+  mdfw_runtime_bt_power_off();
+  mdfw_runtime_wifi_power_off();
+  mdfw_runtime_timers_reset();
+  mdfw_runtime_fatfs_reset();
+  mdfw_runtime_flash_power_off();
+}
+
+/* From the board letting the bus go to its serving again: 6.4 to 8.0 ms were
+ * measured on the console, by what was started. The longest, as a program that
+ * waits too little for it must fail here too. The firmware's own start takes no
+ * time here, so all of it is before that. */
+#define REBOOT_US 8000u
+
+/* The board stops, and lets the bus and its pins go. */
+static void reboot_now(void) {
+  s_reboot_at = MDFW_NEVER;
+  s_reboot_pending = true;
+  mdfw_runtime_watchdog_fired(s_reboot_delay != 0);
+  s_boot_at = mdfw_cycle() + (uint64_t)mdfw_clock_hz() * REBOOT_US / 1000000u;
+  mdfw_engine_reset();
+  mdfw_runtime_pins_reset();
+}
+
+/* watchdog_reboot(): comes back only if there is a delay. */
+void mdfw_runtime_reboot(uint32_t delay_ms) {
+  mdfw_log("the firmware asked for a reboot");
+  s_reboot_delay = (uint64_t)mdfw_clock_hz() * delay_ms / 1000u;
+  if (delay_ms) {
+    s_reboot_at = mdfw_cycle() + s_reboot_delay;
+    return;
+  }
+  reboot_now();
+  leave();
+}
+
+/* watchdog_update(). */
+void mdfw_runtime_reboot_later(void) {
+  if (s_reboot_at != MDFW_NEVER) s_reboot_at = mdfw_cycle() + s_reboot_delay;
+}
+
+static void reboot_if_asked(void) {
+  if (s_ended) return;
+  if (!s_reboot_pending && mdfw_cycle() >= s_reboot_at) reboot_now();
+  if (!s_reboot_pending || mdfw_cycle() < s_boot_at) return;
+  const emumd2600_host_t *host = s_host;
+  shut_down();
+  boot(host, false);
+}
+
+/* ------------------------------------------------------------------ */
+/* The plugin interface                                                 */
+/* ------------------------------------------------------------------ */
+
+/* The board has the console's power before the 6507 reads its first byte:
+ * it runs alone until it serves, or for this long. */
+#define ALONE_SECONDS 2u
+
+static int plugin_power_on(const emumd2600_host_t *host, uint64_t cycle) {
+  if (!host || host->abi != EMUMD2600_PLUGIN_ABI) return -1;
+  s_contentions = s_served = 0;
+  boot(host, true);
+  s_can_leave = true;
+  (void)_setjmp(s_leave); /* a callback's reboot comes back here, and goes on */
+  if (!s_ended) {
+    const uint64_t limit = (uint64_t)mdfw_clock_hz() * ALONE_SECONDS;
+    for (;;) {
+      reboot_if_asked();
+      mdfw_turns_run();
+      const bool again = s_reboot_pending && !s_ended;
+      if (!again && (s_ended || s_init_rc != 0 || mdfw_engine_live())) break;
+      uint64_t next = again ? s_boot_at : mdfw_turns_next();
+      if (!again && next > s_reboot_at) next = s_reboot_at;
+      const uint64_t step = (mdfw_cycle() / BACKGROUND_CYCLES + 1u) * BACKGROUND_CYCLES;
+      if (!again && next > step) next = step;
+      mdfw_turns_set_cycle(next < limit ? next : limit);
+      if (next >= limit) break;
+      background();
+    }
+  }
+  s_can_leave = false;
+  if (s_init_rc != 0) {
+    const int rc = s_init_rc;
+    shut_down();
+    return rc;
+  }
+  s_ahead = mdfw_cycle() + 1u - cycle;
+  return 0;
+}
+
+/* The 6507 and the board would both drive the bus. */
+static void contention(uint16_t addr) {
+  s_contentions++;
+  if (s_count_contentions) return;
+  char why[100];
+  snprintf(why, sizeof(why), "the 6507 wrote to $%04X, which the board drives", 0xE000u | addr);
+  mdfw_log("%s", why);
+  end_run(EMUMD2600_END_CONTENTION, why);
+}
+
+static void hash(uint64_t v) { s_served = (s_served ^ v) * 0x100000001B3u; }
+
+/* The answer outlives a callback that leaves (leave()). */
+static emumd2600_answer_t s_answer MDFW_KEEP;
+
+/* The cycle's answer, and what the pins have with it. */
+static void answer(const emumd2600_cycle_t *c) {
+  s_answer = mdfw_engine_answer();
+  const uint8_t drive = c->write ? 0 : s_answer.drive;
+  mdfw_engine_set_data((s_answer.data & drive) | (c->data & (uint8_t)~drive));
+}
+
+static emumd2600_answer_t cycles_until(const emumd2600_cycle_t *c) {
+  /* In a WSYNC the 6507 stops with its next read already on the port, for all
+   * the cycles until this one; the firmware runs in them. */
+  for (uint64_t last = c->cycle + s_ahead; mdfw_cycle() < last;) {
+    reboot_if_asked();
+    mdfw_turns_set_cycle(mdfw_cycle() + 1u);
+    mdfw_engine_cycle(c->addr);
+    mdfw_engine_switched();
+    /* The byte is taken before what the cores do in this cycle, but for a
+     * switch to another bank. */
+    if (mdfw_cycle() == last) {
+      answer(c);
+    } else {
+      const emumd2600_answer_t now = mdfw_engine_answer();
+      if (now.drive == 0xFF) mdfw_engine_set_data(now.data);
+    }
+    mdfw_turns_run();
+    if (mdfw_engine_switched() && mdfw_cycle() == last) answer(c);
+    background();
+  }
+  if (c->write && c->addr >= 0x1000 && s_answer.drive) contention(c->addr);
+  hash(c->cycle << 29 ^ (uint64_t)c->addr << 16 ^ (uint64_t)s_answer.data << 8 ^ s_answer.drive);
+  return s_answer;
+}
+
+static emumd2600_answer_t plugin_bus(const emumd2600_cycle_t *c) {
+  if (s_on) {
+    s_can_leave = true;
+    s_answer = (emumd2600_answer_t){0, 0};
+    /* After a callback's reboot the rest of the cycles are still to run. */
+    if (_setjmp(s_leave) == 0 || !s_ended) {
+      const emumd2600_answer_t a = cycles_until(c);
+      s_can_leave = false;
+      return a;
+    }
+    s_can_leave = false;
+  }
+  return (emumd2600_answer_t){0, 0};
+}
+
+/* The list the emulator reads: mdfw.ini's (variables.c), and ours. */
+static const emumd2600_variable_t *variables(void) {
+  static emumd2600_variable_t *s_all MDFW_KEEP;
+  const emumd2600_variable_t own[] = {
+      {"mdfw.contentions", &s_contentions, sizeof(s_contentions)},
+      {"mdfw.served", &s_served, sizeof(s_served)},
+      {"mdfw.emul_led", &mdfw_leds[0].on, sizeof(mdfw_leds[0].on)},
+      {"mdfw.emul_led_changes", &mdfw_leds[0].changes, sizeof(mdfw_leds[0].changes)},
+      {"mdfw.vol_led", &mdfw_leds[1].on, sizeof(mdfw_leds[1].on)},
+      {"mdfw.vol_led_changes", &mdfw_leds[1].changes, sizeof(mdfw_leds[1].changes)},
+      {"mdfw.buttons", &mdfw_buttons, sizeof(mdfw_buttons)},
+      {NULL, NULL, 0}};
+  if (s_all) return s_all;
+  size_t n = 0;
+  for (size_t t = 0; mdfw_variable_tables[t]; t++) {
+    for (const emumd2600_variable_t *v = mdfw_variable_tables[t]; v->name; v++) n++;
+  }
+  emumd2600_variable_t *all = malloc(n * sizeof(*all) + sizeof(own));
+  if (!all) return NULL;
+  n = 0;
+  for (size_t t = 0; mdfw_variable_tables[t]; t++) {
+    for (const emumd2600_variable_t *v = mdfw_variable_tables[t]; v->name; v++) all[n++] = *v;
+  }
+  memcpy(all + n, own, sizeof(own));
+  return s_all = all;
+}
+
+__attribute__((visibility("default"))) const emumd2600_plugin_t *emumd2600_plugin_v1(void) {
+  static emumd2600_plugin_t plugin MDFW_KEEP = {
+      .abi = EMUMD2600_PLUGIN_ABI,
+      .power_on = plugin_power_on,
+      .power_off = shut_down,
+      .bus = plugin_bus,
+  };
+  plugin.name = mdfw_app.name ? mdfw_app.name : "unnamed firmware";
+  plugin.version = mdfw_app.version ? mdfw_app.version : "";
+  plugin.variables = variables();
+  return &plugin;
+}

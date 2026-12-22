@@ -53,3 +53,15 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Local backlog (iterations, epics, stories, tasks): never committed.
+# Scoped to this folder on purpose: the rest of docs/ is tracked.
+docs/epics/
+
+# Tests of firmwares that are not public
+tests/local/
+
+# What mdfw and make build
+build/
+__pycache__/
+.DS_Store

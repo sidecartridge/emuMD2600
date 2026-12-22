@@ -1,0 +1,963 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Neil Rackett
+# Copyright (C) 2026 GOODDATA LABS SL
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""mdfw - build Atari 2600 Multi-device firmware for emuMD2600.
+
+A .mdfw is a firmware's own C sources, a small glue file and the
+emuMD2600 runtime, built for this computer as one shared library.
+mdfw.ini in the firmware's repository says which sources to use.
+From EmuMD's tools/mdfw (github.com/neilrackett/emumd at b2d60ff).
+
+  mdfw init [DIR]          add mdfw.ini and emu/mdfw_app.c to a firmware
+  mdfw build               build the .mdfw that mdfw.ini describes
+  mdfw run [FILE]          run a ROM file or a .mdfw in Stella (docs/GUIDE.md);
+                           with no FILE, build mdfw.ini's and run it
+  mdfw info FILE.mdfw      say what a .mdfw is
+  mdfw stella              build emuMD2600's Stella
+  mdfw skill install       give coding agents the emuMD2600 skill
+"""
+
+import argparse
+import concurrent.futures
+import configparser
+import ctypes
+import glob
+import hashlib
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+RUNTIME = os.path.join(ROOT, "runtime")
+with open(os.path.join(ROOT, "include", "emumd2600_plugin.h")) as f:
+    PLUGIN_ABI = int(re.search(r"^#define EMUMD2600_PLUGIN_ABI (\d+)", f.read(), re.M)[1])
+SKILL = os.path.join(ROOT, "skills", "emumd2600")
+REPO_URL = "https://github.com/sidecartridge/emuMD2600.git"
+
+# emuMD2600's Stella is built once per user, not inside each project (where
+# emuMD2600 is typically a submodule), in a folder for the fork's commit that
+# build-stella.sh names, so projects that pin different emuMD2600s each keep
+# their own; build-stella.sh uses the same place.
+CACHE = os.environ.get("EMUMD2600_CACHE") or os.path.join(
+    os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "emumd2600")
+BUILD_STELLA = os.path.join(ROOT, "stella", "build-stella.sh")
+
+
+def pinned_stella_commit():
+    if os.environ.get("STELLA_COMMIT"):
+        return os.environ["STELLA_COMMIT"]
+    with open(BUILD_STELLA) as f:
+        return re.search(r"STELLA_COMMIT=\$\{STELLA_COMMIT:-([0-9a-f]+)\}", f.read()).group(1)
+
+
+STELLA_FORKS = os.path.join(CACHE, "stella-forks")
+STELLA_SRC = os.path.join(STELLA_FORKS, pinned_stella_commit()[:12])
+# Touched whenever mdfw run starts the Stella in a folder, for --prune.
+LAST_RUN = ".emumd2600-last-run"
+# build-stella.sh leaves its own SHA-1 here, so a Stella older than this
+# emuMD2600 is spotted.
+STAMP = ".emumd2600-stamp"
+# mdfw run's exit statuses. Stella's own headless ones pass through: 1 it
+# could not start, 3 the ROM could not, 4 no picture, 5 told to quit before
+# the last frame, 6 the emulation stopped; and 10 to 99 the board ended it
+# (include/emumd2600_plugin.h). A crash is 128 and the signal.
+TIMED_OUT = 124
+# [wifi]'s lwIP when mdfw.ini does not name one: the Pico SDK's version,
+# downloaded once.
+LWIP_VERSION = "2.2.1"
+LWIP_GIT = "https://github.com/lwip-tcpip/lwip.git"
+WIFI_ARCHES = {"poll": "PICO_CYW43_ARCH_POLL=1",
+               "background": "PICO_CYW43_ARCH_THREADSAFE_BACKGROUND=1",
+               "threadsafe_background": "PICO_CYW43_ARCH_THREADSAFE_BACKGROUND=1"}
+
+
+def fail(msg):
+    sys.stderr.write("mdfw: %s\n" % msg)
+    sys.exit(1)
+
+
+# ---------------------------------------------------------------------------
+# mdfw.ini
+# ---------------------------------------------------------------------------
+
+class Project:
+    """mdfw.ini, with every path made absolute."""
+
+    def __init__(self, path):
+        if not os.path.isfile(path):
+            fail("no %s here (make one with: mdfw init)" % path)
+        self.ini = os.path.abspath(path)
+        self.dir = os.path.dirname(self.ini)
+        cp = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";",))
+        cp.read(self.ini)
+        self.cp = cp
+        self.name = self.get("firmware", "name") or os.path.basename(self.dir)
+        self.version = self.get("firmware", "version")
+        self.uuid = self.get("firmware", "uuid") or self.read_text("uuid.txt")
+        slug = "".join(c if c.isalnum() or c in "-_." else "-" for c in self.name.lower())
+        self.output = self.path(self.get("firmware", "output") or "build/%s.mdfw" % slug)
+        self.build_dir = self.path(self.get("firmware", "build_dir") or "build/mdfw")
+        self.sources = self.globs(self.lines("sources", "files"))
+        excluded = set(self.globs(self.lines("sources", "exclude"), must_match=False))
+        self.sources = [s for s in self.sources if s not in excluded]
+        self.shims = [self.path(p) for p in self.lines("compile", "shims")]
+        self.includes = [self.path(p) for p in self.lines("compile", "include")]
+        self.defines = self.lines("compile", "defines")
+        self.cflags = shlex.split(self.get("compile", "cflags") or "-O2")
+        # The board's header, which the Pico SDK would include everywhere.
+        self.board = self.path(self.get("compile", "board")) if self.get("compile", "board") else None
+        if self.board and not os.path.isfile(self.board):
+            fail("%s: no board header %s" % (os.path.basename(self.ini), self.board))
+        self.variables = {}  # source -> C expressions
+        for line in self.lines("variables", "report"):
+            where, _, expr = (p.strip() for p in line.partition(":"))
+            src = self.path(where)
+            if not expr or src not in self.sources:
+                fail("%s: [variables] %r: SOURCE.c: EXPRESSION, a source of this firmware"
+                     % (os.path.basename(self.ini), line))
+            self.variables.setdefault(src, []).append(expr)
+        self.cxxflags = shlex.split(self.get("compile", "cxxflags"))
+        self.ldflags = shlex.split(self.get("compile", "ldflags") or "")
+        # [wifi]: the Pico W's Wi-Fi, through this computer's network.
+        self.wifi = cp.has_section("wifi")
+        self.lwip = self.path(self.get("wifi", "lwip")) if self.get("wifi", "lwip") else None
+        self.lwip_apps = self.lines("wifi", "apps")
+        self.wifi_arch = self.get("wifi", "arch") or "poll"
+        if self.wifi and self.wifi_arch not in WIFI_ARCHES:
+            fail("%s: [wifi] arch = poll or background" % os.path.basename(self.ini))
+        self.lwip_dir = None  # where lwIP is, once build() knows
+        # [bluetooth]: Bluepad32 on the same chip, with scripted controllers.
+        self.bluetooth = cp.has_section("bluetooth")
+        if self.bluetooth and not self.wifi:
+            fail("%s: [bluetooth] needs a [wifi] section too: the Bluetooth controller is "
+                 "the Wi-Fi chip's, brought up by cyw43_arch_init()" % os.path.basename(self.ini))
+
+    def get(self, section, key):
+        return self.cp.get(section, key, fallback="").strip()
+
+    def read_text(self, name):
+        """A one-line file next to mdfw.ini (the template's uuid.txt), or ""."""
+        try:
+            with open(os.path.join(self.dir, name)) as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    def lines(self, section, key):
+        return [l.strip() for l in self.get(section, key).splitlines() if l.strip()]
+
+    def path(self, p):
+        return os.path.normpath(os.path.join(self.dir, os.path.expanduser(p)))
+
+    def globs(self, patterns, must_match=True):
+        out = []
+        for pat in patterns:
+            hits = sorted(glob.glob(self.path(pat), recursive=True))
+            if not hits and must_match:
+                fail("%s: nothing matches %r" % (os.path.basename(self.ini), pat))
+            out.extend(h for h in hits if h not in out)
+        return out
+
+
+# ---------------------------------------------------------------------------
+# Building
+# ---------------------------------------------------------------------------
+
+CXX_EXTENSIONS = (".cpp", ".cc", ".cxx")
+
+
+def is_cxx(src):
+    return src.endswith(CXX_EXTENSIONS)
+
+
+def compiler(cxx=False):
+    if cxx:
+        return shlex.split(os.environ.get("CXX", "c++"))
+    return shlex.split(os.environ.get("CC", "cc"))
+
+
+def compile_flags(proj):
+    """Flags for both languages; std_flags() adds the language standard."""
+    # -fshort-enums: enums take the RP2350's sizes (arm-none-eabi's), so the
+    # structures a firmware keeps in flash or shared memory are laid out
+    # the same. -funsigned-char: plain char is unsigned on the RP2350, as
+    # on all ARM, and signed on x86 and on Apple's arm64, so a byte above
+    # 127 in a char (a font's box-drawing glyph, say) would otherwise go
+    # negative here and nowhere else.
+    # No _FORTIFY_SOURCE (macOS and Ubuntu turn it on): firmware treats its
+    # linker symbols (`extern unsigned int _config_flash_start`) as the
+    # regions they start, which its checks would take for overflows.
+    flags = ["-fPIC", "-fvisibility=hidden", "-fshort-enums", "-funsigned-char",
+             "-g", "-Wall",
+             "-Wno-unused-function", "-Wno-missing-braces",
+             "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0",
+             # glibc's own putchar() and vprintf() would replace runtime/stdio.c's.
+             "-U__NO_INLINE__", "-D__NO_INLINE__=1"] + proj.cflags
+    # Your shims, then the runtime's (they replace the Pico SDK, FatFs and
+    # the templates' debug.h, even where your include folders have their
+    # hardware versions), then your include folders (one has your
+    # lwipopts.h, for Wi-Fi), then lwIP's.
+    wifi_shim = [os.path.join(RUNTIME, "wifi", "shim")] if proj.wifi else []
+    bt_shim = [os.path.join(RUNTIME, "bluepad32", "shim")] if proj.bluetooth else []
+    lwip_inc = [os.path.join(proj.lwip_dir, "src", "include")] if proj.wifi else []
+    for inc in (proj.shims + [os.path.join(RUNTIME, "shim")] + wifi_shim
+                + bt_shim + [os.path.join(ROOT, "include")] + proj.includes + lwip_inc
+                + [RUNTIME]):
+        flags.append("-I" + inc)
+    if proj.board:
+        flags += ["-Dpico_board_cmake_set(...)=", "-Dpico_board_cmake_set_default(...)=",
+                  "-include", proj.board]
+    flags.append('-DMDFW_NAME="%s"' % proj.name.replace('"', '\\"'))
+    if proj.version:
+        flags.append('-DMDFW_VERSION="%s"' % proj.version.replace('"', '\\"'))
+    if proj.uuid:
+        flags.append('-DMDFW_UUID="%s"' % proj.uuid)
+    # As the Pico SDK's host platform has them: built with the SDK, not
+    # for the RP2350 itself.
+    flags += ["-DEMUMD=1", "-DPICO_BUILD=1", "-DPICO_ON_DEVICE=0"]
+    if proj.wifi:
+        # As a Pico W build has them: its board's pins, cyw43_arch on lwIP.
+        # A board header says which pins of the chip it has.
+        if not proj.board:
+            flags += ["-DCYW43_WL_GPIO_LED_PIN=0", "-DCYW43_WL_GPIO_SMPS_PIN=1",
+                      "-DCYW43_WL_GPIO_VBUS_PIN=2"]
+        flags += ["-DPICO_CYW43_SUPPORTED=1",
+                  "-DCYW43_LWIP=1", "-DLIB_PICO_CYW43_ARCH=1",
+                  "-D" + WIFI_ARCHES[proj.wifi_arch]]
+    if proj.bluetooth:
+        # As a build that links pico_btstack_cyw43 has it.
+        flags.append("-DCYW43_ENABLE_BLUETOOTH=1")
+    for d in proj.defines:
+        flags.append("-D" + d)
+    return flags
+
+
+def std_flags(proj, src):
+    if is_cxx(src):
+        return ["-std=gnu++17"] + proj.cxxflags
+    return ["-std=gnu11"]
+
+
+def source_base(proj, src):
+    """(folder its name is relative to, build subfolder) for a source."""
+    if src.startswith(RUNTIME + os.sep):
+        return ROOT, "runtime"
+    if proj.lwip_dir and src.startswith(proj.lwip_dir + os.sep):
+        return os.path.dirname(proj.lwip_dir), "lwip"
+    return proj.dir, "src"
+
+
+def object_for(proj, src):
+    base, sub = source_base(proj, src)
+    rel = os.path.relpath(src, base).replace("..", "_up").replace(os.sep, "__")
+    return os.path.join(proj.build_dir, sub, os.path.splitext(rel)[0] + ".o")
+
+
+def lwip_source(proj):
+    """The lwIP that [wifi] builds: mdfw.ini's, or the Pico SDK's version,
+    downloaded once."""
+    d = proj.lwip
+    if not d:
+        d = os.path.join(CACHE, "lwip-" + LWIP_VERSION)
+        if not os.path.isdir(d):
+            print("  Downloading lwIP %s" % LWIP_VERSION)
+            tmp = d + ".part"
+            shutil.rmtree(tmp, ignore_errors=True)
+            os.makedirs(CACHE, exist_ok=True)
+            tag = "STABLE-%s_RELEASE" % LWIP_VERSION.replace(".", "_")
+            r = subprocess.run(["git", "-c", "advice.detachedHead=false", "clone", "-q",
+                                "--depth", "1", "--branch", tag, LWIP_GIT, tmp],
+                               capture_output=True, text=True)
+            if r.returncode:
+                shutil.rmtree(tmp, ignore_errors=True)
+                sys.stderr.write(r.stderr)
+                fail("could not download lwIP from %s" % LWIP_GIT)
+            os.rename(tmp, d)
+    if not os.path.isfile(os.path.join(d, "src", "include", "lwip", "init.h")):
+        fail("[wifi] lwip = %s is not lwIP (no src/include/lwip/init.h)" % d)
+    return d
+
+
+def lwip_sources(proj):
+    """lwIP's core, IPv4 and IPv6, Ethernet, and the apps mdfw.ini asks for."""
+    src = os.path.join(proj.lwip_dir, "src")
+    files = []
+    for pat in ("core/*.c", "core/ipv4/*.c", "core/ipv6/*.c", "netif/ethernet.c", "api/err.c"):
+        files += sorted(glob.glob(os.path.join(src, pat)))
+    for pat in proj.lwip_apps:
+        hits = sorted(glob.glob(os.path.join(src, "apps", pat)))
+        if not hits:
+            fail("[wifi] apps: nothing matches %r in %s" % (pat, os.path.join(src, "apps")))
+        files += [h for h in hits if h not in files]
+    return files
+
+
+def slirp_flags():
+    """(cflags, libs) for libslirp, which [wifi] needs."""
+    out = []
+    for what in ("--cflags", "--libs"):
+        try:
+            r = subprocess.run(["pkg-config", what, "slirp"], capture_output=True, text=True)
+        except FileNotFoundError:
+            r = None
+        if not r or r.returncode:
+            if r:
+                sys.stderr.write(r.stderr)
+            fail("Wi-Fi needs libslirp and pkg-config:\n"
+                 "  macOS:  brew install libslirp pkg-config\n"
+                 "  Linux:  sudo apt install libslirp-dev libglib2.0-dev pkg-config")
+        out.append(shlex.split(r.stdout))
+    return out
+
+
+def out_of_date(obj, src):
+    if not os.path.exists(obj):
+        return True
+    t = os.path.getmtime(obj)
+    if os.path.getmtime(src) > t:
+        return True
+    dep = obj[:-2] + ".d"
+    if not os.path.exists(dep):
+        return True
+    with open(dep) as f:
+        text = f.read().replace("\\\n", " ")
+    # "obj.o: src.c a.h b.h" then, from -MP, "a.h:" lines; the first line
+    # has everything.
+    first = text.split("\n", 1)[0]
+    for name in first.split(":", 1)[-1].split():
+        if not os.path.exists(name) or os.path.getmtime(name) > t:
+            return True
+    return False
+
+
+def write_if_changed(path, text):
+    if not os.path.exists(path) or open(path).read() != text:
+        with open(path, "w") as f:
+            f.write(text)
+
+
+def variable_sources(proj):
+    """[variables]: each source that has some is compiled through a file that
+    adds the table of them after it, where even its static ones are in sight.
+    Returns {source: file to compile in its place} and the list of tables."""
+    folder = os.path.join(proj.build_dir, "variables")
+    os.makedirs(folder, exist_ok=True)
+    instead = {}
+    for n, (src, exprs) in enumerate(sorted(proj.variables.items())):
+        rows = "".join("    {%s, &(%s), sizeof(%s)},\n" % (json.dumps(e), e, e) for e in exprs)
+        instead[src] = os.path.join(folder, "%d-%s" % (n, os.path.basename(src)))
+        write_if_changed(instead[src], (
+            "/* Made by mdfw from mdfw.ini's [variables]. */\n#include %s\n"
+            "#include \"mdfw.h\"\n"
+            "#ifdef __cplusplus\nextern \"C\"\n#endif\n"
+            "extern const emumd2600_variable_t mdfw_variables_%d[];\n"
+            "const emumd2600_variable_t mdfw_variables_%d[] = {\n%s    {0, 0, 0}};\n")
+            % (json.dumps(src), n, n, rows))
+    tables = os.path.join(folder, "tables.c")
+    names = ["mdfw_variables_%d" % n for n in range(len(instead))]
+    write_if_changed(tables, (
+        "/* Made by mdfw from mdfw.ini's [variables]. */\n#include \"mdfw.h\"\n%s"
+        "const emumd2600_variable_t *const mdfw_variable_tables[] = {%s0};\n")
+        % ("".join("extern const emumd2600_variable_t %s[];\n" % n for n in names),
+           "".join(n + ", " for n in names)))
+    return instead, tables
+
+
+def build(proj, verbose=False, jobs=None, clean=False):
+    runtime_srcs = sorted(glob.glob(os.path.join(RUNTIME, "*.c")))
+    instead, tables = variable_sources(proj)
+    srcs = [instead.get(s, s) for s in proj.sources] + [tables] + runtime_srcs
+    if not proj.sources:
+        fail("%s lists no sources" % os.path.basename(proj.ini))
+    # Wi-Fi: the runtime's chip, lwIP, and libslirp for the network (only
+    # net.c needs its headers).
+    net_c = os.path.join(RUNTIME, "wifi", "net.c")
+    net_cflags, net_libs = [], []
+    if proj.wifi:
+        proj.lwip_dir = lwip_source(proj)
+        net_cflags, net_libs = slirp_flags()
+        srcs += sorted(glob.glob(os.path.join(RUNTIME, "wifi", "*.c"))) + lwip_sources(proj)
+    if proj.bluetooth:
+        srcs += sorted(glob.glob(os.path.join(RUNTIME, "bluepad32", "*.c")))
+    flags = compile_flags(proj)
+    os.makedirs(proj.build_dir, exist_ok=True)
+
+    # Rebuild everything when the flags change, or when the headers appear that
+    # runtime/banks.c, channel.c and modelled.h look for.
+    seen = ["%s/%s" % (f[2:], h) for f in flags if f.startswith("-I")
+            for h in ("banks.h", "romemul.h", "channel.h") if os.path.exists(os.path.join(f[2:], h))]
+    stamp = os.path.join(proj.build_dir, "flags")
+    digest = hashlib.sha1(" ".join(compiler() + compiler(True) + flags + proj.cxxflags
+                                   + net_cflags + net_libs + seen).encode()).hexdigest()
+    old = open(stamp).read() if os.path.exists(stamp) else ""
+    force = clean or old != digest
+    if force and os.path.exists(stamp):
+        os.remove(stamp)  # until these flags have built everything
+
+    # A firmware's own bus loops give way to the runtime's model of them.
+    firmware = set(instead.get(s, s) for s in proj.sources)
+    modelled = ["-include", os.path.join(RUNTIME, "modelled.h")]
+
+    work = []
+    for src in srcs:
+        obj = object_for(proj, src)
+        if force or out_of_date(obj, src):
+            work.append((src, obj))
+
+    def cc(item):
+        src, obj = item
+        os.makedirs(os.path.dirname(obj), exist_ok=True)
+        cmd = (compiler(is_cxx(src)) + std_flags(proj, src) + flags
+               + (net_cflags if src == net_c else [])
+               + (modelled if src in firmware else [])
+               + ["-MMD", "-MP", "-c", src, "-o", obj])
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        return src, cmd, r
+
+    failed = wants_wifi = wants_bluetooth = False
+    with concurrent.futures.ThreadPoolExecutor(jobs or os.cpu_count() or 4) as pool:
+        for src, cmd, r in pool.map(cc, work):
+            print("  CC   %s" % os.path.relpath(src, source_base(proj, src)[0]))
+            if verbose:
+                print("       " + " ".join(shlex.quote(c) for c in cmd))
+            if r.stdout or r.stderr:
+                sys.stderr.write(r.stdout + r.stderr)
+            if r.returncode:
+                failed = True
+                wants_wifi |= any(h in r.stderr for h in (
+                    "cyw43_arch.h", "cyw43.h", "lwip/", "lwipopts.h", "async_context"))
+                wants_bluetooth |= "'uni.h'" in r.stderr
+    if failed:
+        if wants_wifi and not proj.wifi:
+            sys.stderr.write("\nmdfw: that looks like Wi-Fi code: add [wifi] to %s (see\n"
+                             "docs/GUIDE.md, Wi-Fi), or leave the network code out.\n"
+                             % os.path.basename(proj.ini))
+        if wants_bluetooth and not proj.bluetooth:
+            sys.stderr.write("\nmdfw: that looks like Bluepad32 code: add [bluetooth] (and [wifi])\n"
+                             "to %s (see docs/GUIDE.md, Bluetooth controllers), or leave\n"
+                             "the controller code out.\n" % os.path.basename(proj.ini))
+        fail("compile failed")
+    with open(stamp, "w") as f:
+        f.write(digest)
+
+    objs = [object_for(proj, s) for s in srcs]
+    newest = max(os.path.getmtime(o) for o in objs)
+    if not work and os.path.exists(proj.output) and os.path.getmtime(proj.output) >= newest:
+        print("  %s is up to date" % os.path.relpath(proj.output))
+        return proj.output
+
+    os.makedirs(os.path.dirname(proj.output), exist_ok=True)
+    # The C++ driver links in its runtime library when there is C++.
+    link = (compiler(any(is_cxx(s) for s in srcs))
+            + ["-shared", "-o", proj.output] + objs + proj.ldflags + net_libs
+            + ["-lm", "-lpthread"])  # as the Pico SDK links its maths library
+    if platform.system() == "Linux":
+        # Keep the firmware's symbols to itself, and report missing ones now.
+        link += ["-Wl,-Bsymbolic", "-Wl,-z,defs"]
+    print("  LINK %s" % os.path.relpath(proj.output))
+    if verbose:
+        print("       " + " ".join(shlex.quote(c) for c in link))
+    r = subprocess.run(link, capture_output=True, text=True)
+    if r.returncode:
+        sys.stderr.write(r.stdout + r.stderr)
+        if re.search(r""""_main", referenced|undefined reference to [`']main'""", r.stderr):
+            sys.stderr.write("\nmdfw: there is no main(): list the firmware's main.c in"
+                             " mdfw.ini's [sources].\n")
+        elif "ndefined" in r.stderr:
+            sys.stderr.write(
+                "\nmdfw: the firmware calls functions the runtime does not provide.\n"
+                "Leave the sources that set up hardware out of mdfw.ini, and define\n"
+                "any other missing function in your glue file (or a shim .c).\n")
+        fail("link failed")
+    return proj.output
+
+
+# ---------------------------------------------------------------------------
+# Looking at a .mdfw
+# ---------------------------------------------------------------------------
+
+class _Plugin(ctypes.Structure):
+    _fields_ = [("abi", ctypes.c_uint32), ("name", ctypes.c_char_p),
+                ("version", ctypes.c_char_p)]
+
+
+def describe(path):
+    """(abi, name, version) of a .mdfw, or raise."""
+    lib = ctypes.CDLL(os.path.abspath(path), mode=getattr(ctypes, "RTLD_LOCAL", 0))
+    entry = lib.emumd2600_plugin_v1
+    entry.restype = ctypes.POINTER(_Plugin)
+    p = entry().contents
+    return p.abi, p.name.decode(errors="replace"), (p.version or b"").decode(errors="replace")
+
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+
+INI_TEMPLATE = """\
+; mdfw.ini - how emuMD2600 builds this firmware for the host (mdfw build).
+; Paths are relative to this file; globs such as src/*.c are fine.
+
+[firmware]
+name = {name}
+version = v0.0.0
+; uuid =               ; the app's: the settings then say it is the one to boot
+; output = build/{slug}.mdfw
+
+[sources]
+; The firmware, main.c included, plus the glue file. Leave out what drives
+; the bus (romemul.c) and other hardware: the runtime stands in for it.
+files =
+    emu/mdfw_app.c
+;   rp/src/*.c
+exclude =
+;   rp/src/romemul.c
+
+[compile]
+; Your own stand-ins for hardware-only headers (a constants.h with flash
+; addresses, say). Searched first, then emuMD2600's own (Pico SDK,
+; FatFs, debug.h), then the include folders.
+shims =
+;   emu/shim
+include =
+;   rp/src/include
+defines =
+;   RELEASE_VERSION="emu"
+cflags = -O2
+; cxxflags =           ; C++ only (.cpp and .cc sources)
+; board =              ; the board's header, included in every file
+
+; What a run's report shows of the firmware: C expressions, each after the
+; source where it can be seen.
+; [variables]
+; report =
+;   src/main.c: frames
+;   src/main.c: state.lives
+
+; The Pico W's Wi-Fi, through this computer's network (needs libslirp).
+; Your lwipopts.h has to be in an include folder above.
+; [wifi]
+; lwip = pico-sdk/lib/lwip   ; default: lwIP 2.2.1, downloaded once
+; apps = http/http_client.c  ; lwIP apps you use, from its src/apps
+; arch = poll          ; or background (..._lwip_threadsafe_background)
+
+; Bluetooth controllers through Bluepad32, scripted (needs [wifi] too):
+; mdfw run -O pads=pads.txt
+; [bluetooth]
+
+[run]
+; Defaults for mdfw run.
+; tv = pal             ; or ntsc
+; sd = sd              ; folder standing in for the microSD card
+; options =            ; key=value, one per line
+; stella_args =
+"""
+
+APP_TEMPLATE = """\
+/* mdfw_app.c - {name} as a .mdfw: its own main() runs. */
+#include "mdfw.h"
+
+extern int main(void);
+static void run(void) { main(); }
+
+const mdfw_app_t mdfw_app = {.name = MDFW_NAME, .version = MDFW_VERSION, .main = run};
+"""
+
+
+def cmd_init(args):
+    d = os.path.abspath(args.dir)
+    name = args.name or os.path.basename(d)
+    slug = "".join(c if c.isalnum() or c in "-_." else "-" for c in name.lower())
+    made = []
+    ini = os.path.join(d, "mdfw.ini")
+    app = os.path.join(d, "emu", "mdfw_app.c")
+    fill = lambda t: t.replace("{name}", name).replace("{slug}", slug)
+    files = [(ini, fill(INI_TEMPLATE)), (app, fill(APP_TEMPLATE))]
+    for path, text in files:
+        if os.path.exists(path):
+            print("  kept %s (already there)" % os.path.relpath(path))
+            continue
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+        made.append(path)
+        print("  made %s" % os.path.relpath(path))
+    if made:
+        print("Next: list your sources in mdfw.ini, then: mdfw build")
+    root = git_root(d) or d
+    if not (ROOT + os.sep).startswith(root + os.sep):
+        print("To pin emuMD2600 in this project (recommended), from %s:\n"
+              "  git submodule add %s emu/emumd2600\n"
+              "and then use emu/emumd2600/tools/mdfw." % (root, REPO_URL))
+    print("For coding agents: mdfw skill install")
+
+
+def git_root(path):
+    r = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"],
+                       capture_output=True, text=True)
+    return os.path.realpath(r.stdout.strip()) if r.returncode == 0 else None
+
+
+def project_from(args):
+    return Project(args.file or "mdfw.ini")
+
+
+def cmd_build(args):
+    proj = project_from(args)
+    if args.output:
+        proj.output = os.path.abspath(args.output)
+    out = build(proj, args.verbose, args.jobs, args.clean)
+    abi, name, version = describe(out)
+    print("%s: %s %s" % (os.path.relpath(out), name, version))
+
+
+def stella_path(args, proj=None):
+    for p in [args.stella, os.environ.get("EMUMD2600_STELLA"),
+              proj.get("run", "stella") if proj else "", os.path.join(STELLA_SRC, "stella")]:
+        if p:
+            p = proj.path(p) if (proj and not os.path.isabs(p)) else p
+            if os.path.exists(p):
+                return p
+    fail("this emuMD2600's Stella is not built (%s); build it with: mdfw stella" % STELLA_SRC)
+
+
+def note_run(stella):
+    """Mark a Stella in the cache as used now, so --prune keeps it."""
+    src = os.path.dirname(os.path.realpath(stella))
+    if os.path.dirname(src) == os.path.realpath(STELLA_FORKS):
+        try:
+            with open(os.path.join(src, LAST_RUN), "w"):
+                pass
+        except OSError:
+            pass
+
+
+def warn_if_stale(stella):
+    """Say so if this Stella was built by another version of emuMD2600."""
+    stamp = os.path.join(os.path.dirname(stella), STAMP)
+    if not os.path.exists(stamp):
+        return
+    with open(stamp) as f, open(BUILD_STELLA, "rb") as script:
+        if f.read().strip() != hashlib.sha1(script.read()).hexdigest():
+            sys.stderr.write("mdfw: this Stella was built by a different version of "
+                             "emuMD2600; rebuild it with: mdfw stella\n")
+
+
+def cmd_run(args):
+    if args.rom:
+        proj = (Project(args.file or "mdfw.ini") if args.file or os.path.exists("mdfw.ini")
+                else None)
+        rom = os.path.abspath(args.rom)
+    else:
+        proj = project_from(args)
+        rom = build(proj)
+    tv = args.tv or (proj.get("run", "tv") if proj else "")
+    if tv not in ("pal", "ntsc"):
+        fail("which TV? Say --tv pal or --tv ntsc")
+    if (args.frames or args.screenshot or args.report
+            or args.script is not None) and not args.headless:
+        fail("--frames, --screenshot, --report and --script need --headless")
+
+    stella = stella_path(args, proj)
+    warn_if_stale(stella)
+    note_run(stella)
+    cmd = [stella, "-format", tv.upper()]
+    tmp = None
+    if args.headless or args.no_user_config:
+        # Stella's settings in an empty folder: yours would change the picture.
+        tmp = tempfile.mkdtemp(prefix="mdfw-run-")
+        cmd += ["-basedir", tmp]
+    if args.headless:
+        cmd += ["-headless", "1", "-frames", str(args.frames or 500)]
+    if args.screenshot:
+        if os.path.exists(args.screenshot):
+            os.remove(args.screenshot)  # so that one left there is this run's
+        cmd += ["-screenshot", os.path.abspath(args.screenshot)]
+    if args.report:
+        if os.path.exists(args.report):
+            os.remove(args.report)
+        cmd += ["-report", os.path.abspath(args.report)]
+    if args.record is not None:
+        if os.path.exists(args.record):
+            os.remove(args.record)
+        cmd += ["-record", os.path.abspath(args.record)]
+    if args.script is not None:
+        cmd += ["-script", os.path.abspath(args.script)]
+    sd = os.path.abspath(args.sd) if args.sd else (
+        proj.path(proj.get("run", "sd")) if proj and proj.get("run", "sd") else "")
+    if sd:
+        os.makedirs(sd, exist_ok=True)
+        cmd += ["-md.sd", sd]
+    options = (proj.lines("run", "options") if proj else []) + (args.option or [])
+    if options:
+        cmd += ["-md.option", "\n".join(options)]
+    if args.md_verbose:
+        cmd += ["-md.verbose", "1"]
+    cmd += (shlex.split(proj.get("run", "stella_args")) if proj else []) + args.stella_args
+    cmd += [rom]
+    print(" ".join(shlex.quote(c) for c in cmd), flush=True)
+
+    # Run it to the end (or the time limit), keeping what it says.
+    log = open(args.log, "w", buffering=1) if args.log else None  # line by line
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, errors="replace")
+    timed_out = threading.Event()
+
+    def time_out():
+        timed_out.set()
+        proc.kill()
+
+    timer = threading.Timer(args.timeout, time_out) if args.timeout else None
+    if timer:
+        timer.start()
+    try:
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            if log:
+                log.write(line)
+        rc = proc.wait()
+    except KeyboardInterrupt:  # Stella has it too, and ends by itself
+        rc = proc.wait()
+    if timer:
+        timer.cancel()
+    if log:
+        log.close()
+    if tmp:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if args.record and (rc < 0 or timed_out.is_set()) and os.path.exists(args.record):
+        sys.stderr.write("mdfw: Stella was stopped, so %s is unfinished\n" % args.record)
+    if timed_out.is_set():
+        sys.stderr.write("mdfw: stopped after %g seconds\n" % args.timeout)
+        sys.exit(TIMED_OUT)
+    if rc < 0:
+        sys.stderr.write("mdfw: Stella was stopped by signal %d\n" % -rc)
+        sys.exit(128 - rc)
+    sys.exit(rc)
+
+
+def cmd_info(args):
+    try:
+        abi, name, version = describe(args.firmware)
+    except (OSError, AttributeError) as e:
+        fail("%s is not a .mdfw this computer can load (%s)" % (args.firmware, e))
+    print("%s\n  name:      %s\n  version:   %s\n  interface: %d%s" % (
+        args.firmware, name, version or "-", abi,
+        "" if abi == PLUGIN_ABI else " (this emuMD2600 speaks %d)" % PLUGIN_ABI))
+
+
+def cmd_skill(args):
+    if args.action == "path":
+        print(SKILL)
+        return
+    if args.user:
+        base = os.path.join(os.path.expanduser("~"), ".claude", "skills")
+        root = None
+    else:
+        start = os.path.abspath(args.dir)
+        root = git_root(start) or start
+        base = os.path.join(root, ".claude", "skills")
+    dest = os.path.join(base, "emumd2600")
+    if os.path.islink(dest):
+        os.unlink(dest)
+    elif os.path.exists(dest):
+        if not args.force:
+            fail("%s already exists (use --force to replace it)" % dest)
+        shutil.rmtree(dest)
+    os.makedirs(base, exist_ok=True)
+    if args.copy:
+        shutil.copytree(SKILL, dest)
+        how = "copied"
+    else:
+        # Relative inside a project, so it works in every clone when
+        # emuMD2600 is a submodule; absolute for --user.
+        target = SKILL if args.user else os.path.relpath(SKILL, base)
+        os.symlink(target, dest)
+        how = "linked"
+    print("  %s %s -> %s" % (how, dest, SKILL))
+    real_skill = os.path.realpath(SKILL)
+    if root and not args.copy and not real_skill.startswith(root + os.sep):
+        print("  Note: emuMD2600 is outside this project, so other clones will\n"
+              "  not have the skill. Add emuMD2600 as a submodule, or use --copy.")
+
+
+def folder_size(path):
+    total = 0
+    for top, dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(top, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def last_used(src):
+    """When mdfw last built or ran the Stella in src (seconds since epoch)."""
+    times = [os.path.getmtime(src)]
+    for name in (LAST_RUN, STAMP):
+        if os.path.exists(os.path.join(src, name)):
+            times.append(os.path.getmtime(os.path.join(src, name)))
+    return max(times)
+
+
+def cached_stellas():
+    """(folder, note) for each Stella in the cache, this emuMD2600's first."""
+    found = []
+    if os.path.isdir(STELLA_FORKS):
+        for name in sorted(os.listdir(STELLA_FORKS)):
+            src = os.path.join(STELLA_FORKS, name)
+            if os.path.isdir(src):
+                found.append((src, "this emuMD2600's" if src == STELLA_SRC else ""))
+    found.sort(key=lambda f: f[1] == "")
+    return found
+
+
+def stella_commit_of(src):
+    if not os.path.isdir(os.path.join(src, ".git")):  # not fetched yet
+        return "?"
+    r = subprocess.run(["git", "-C", src, "rev-parse", "--short=12", "HEAD"],
+                       capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else "?"
+
+
+def cmd_stella_list():
+    home = os.path.expanduser("~")
+    now = time.time()
+    rows = []
+    for src, note in cached_stellas():
+        days = int((now - last_used(src)) // 86400)
+        used = "today" if days == 0 else "1 day ago" if days == 1 else "%d days ago" % days
+        shown = "~" + src[len(home):] if src.startswith(home + os.sep) else src
+        rows.append((shown, stella_commit_of(src), "%d MB" % (folder_size(src) // 2**20),
+                     "used " + used, note))
+    if not rows:
+        print("no Stella built in %s" % CACHE)
+        return
+    widths = [max(len(r[i]) for r in rows) for i in range(4)]
+    for r in rows:
+        print(("  ".join(c.ljust(w) for c, w in zip(r, widths)) +
+               ("  (%s)" % r[4] if r[4] else "")).rstrip())
+
+
+def cmd_stella_prune(days):
+    """Delete stella-forks folders not built or run for days, but this emuMD2600's."""
+    cutoff = time.time() - days * 86400
+    freed = 0
+    for src, note in cached_stellas():
+        if note or last_used(src) >= cutoff:
+            continue
+        size, commit = folder_size(src), stella_commit_of(src)
+        shutil.rmtree(src)
+        freed += size
+        print("removed %s (%s, %d MB)" % (src, commit, size // 2**20))
+    print("freed %d MB; kept this emuMD2600's Stella and those used in the last %d days"
+          % (freed // 2**20, days))
+
+
+def cmd_stella(args):
+    if args.list:
+        return cmd_stella_list()
+    if args.prune is not None:
+        return cmd_stella_prune(args.prune)
+    cmd = [BUILD_STELLA] + ([os.path.abspath(args.src)] if args.src else [])
+    r = subprocess.run(cmd)
+    sys.exit(r.returncode)
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="mdfw", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="command", metavar="command")
+
+    p = sub.add_parser("init", help="add mdfw.ini and a glue file to a firmware")
+    p.add_argument("dir", nargs="?", default=".")
+    p.add_argument("--name", help="firmware name (default: the folder's)")
+    p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("build", help="build the .mdfw described by mdfw.ini")
+    p.add_argument("-f", "--file", help="the project file (default: ./mdfw.ini)")
+    p.add_argument("-o", "--output", help="where to write the .mdfw")
+    p.add_argument("-j", "--jobs", type=int, help="parallel compiles")
+    p.add_argument("-v", "--verbose", action="store_true", help="show commands")
+    p.add_argument("--clean", action="store_true", help="rebuild everything")
+    p.set_defaults(func=cmd_build)
+
+    p = sub.add_parser("run", help="run a ROM file or a .mdfw in Stella")
+    p.add_argument("rom", nargs="?",
+                   help="ROM file or .mdfw; without one, mdfw.ini's, built first")
+    p.add_argument("-f", "--file", help="the project file (default: ./mdfw.ini, if any)")
+    p.add_argument("--tv", choices=["pal", "ntsc"], help="the console's TV standard")
+    p.add_argument("--stella", help="the Stella to use")
+    p.add_argument("--headless", action="store_true",
+                   help="no window or sound, as fast as possible (500 frames unless --frames)")
+    p.add_argument("--frames", type=int, metavar="N", help="with --headless: quit after N frames")
+    p.add_argument("--screenshot", metavar="PNG",
+                   help="with --headless: save the last frame as a PNG")
+    p.add_argument("--report", metavar="FILE",
+                   help="with --headless: save what happened, as JSON")
+    p.add_argument("--record", metavar="AVI", help="record video and sound")
+    p.add_argument("--script", metavar="FILE",
+                   help="with --headless: what is pressed, and when (docs/GUIDE.md)")
+    p.add_argument("--sd", help="for a .mdfw: folder standing in for the microSD card")
+    p.add_argument("-O", "--option", action="append", metavar="KEY=VALUE",
+                   help="for a .mdfw: an option of its own (repeatable)")
+    p.add_argument("-V", "--md-verbose", action="store_true",
+                   help="for a .mdfw: show the firmware's debug output")
+    p.add_argument("--log", metavar="FILE", help="also save Stella's output to FILE")
+    p.add_argument("--timeout", type=float, metavar="SECONDS",
+                   help="stop Stella after this long, whatever happens")
+    p.add_argument("--no-user-config", action="store_true",
+                   help="ignore your own Stella settings (--headless always does)")
+    p.set_defaults(func=cmd_run)
+    p.epilog = ("Anything after -- goes to Stella as it is. Exit status: 0 done, 3 the ROM "
+                "could not start, 4 no picture, 5 told to quit before the last frame, "
+                "6 the emulation stopped, 10 to 99 the firmware ended it, 124 --timeout, "
+                "128+N stopped by signal N.")
+
+    p = sub.add_parser("info", help="say what a .mdfw is")
+    p.add_argument("firmware")
+    p.set_defaults(func=cmd_info)
+
+    p = sub.add_parser("skill", help="give coding agents the emuMD2600 skill")
+    p.add_argument("action", choices=["install", "path"],
+                   help="install it, or print where it is")
+    p.add_argument("dir", nargs="?", default=".", help="project (default: here)")
+    p.add_argument("--user", action="store_true",
+                   help="for all your projects (~/.claude/skills), not just this one")
+    p.add_argument("--copy", action="store_true", help="copy instead of linking")
+    p.add_argument("--force", action="store_true", help="replace an existing copy")
+    p.set_defaults(func=cmd_skill)
+
+    p = sub.add_parser("stella", help="build emuMD2600's Stella")
+    p.add_argument("--src", help="Stella source folder (default: %s)" % STELLA_SRC)
+    p.add_argument("--list", action="store_true",
+                   help="list the Stellas built in %s, with their size and last use" % CACHE)
+    p.add_argument("--prune", type=int, nargs="?", const=30, metavar="DAYS",
+                   help="delete those no mdfw has built or run for DAYS days (default 30), "
+                        "except this emuMD2600's")
+    p.set_defaults(func=cmd_stella)
+
+    argv = sys.argv[1:]
+    extra = []
+    if "--" in argv:
+        extra = argv[argv.index("--") + 1:]
+        argv = argv[:argv.index("--")]
+    args = ap.parse_args(argv)
+    if not getattr(args, "func", None):
+        ap.print_help()
+        sys.exit(1)
+    args.stella_args = extra
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,508 @@
+# emuMD2600 developer guide
+
+emuMD2600 runs a ROM in its own build of [Stella](https://stella-emu.github.io),
+with a window or without one, the same way every time, and an Atari 2600
+Multi-device firmware as the cartridge beside it. The [README](../README.md) says
+what that proves and what it does not.
+
+## Building Stella
+
+[The README](../README.md#1-install-what-it-needs) says what to install on each system.
+
+```sh
+make stella
+```
+
+It is Stella 7.0 with our changes, from the commit named in
+`stella/build-stella.sh`. It is kept in `~/.cache/emumd2600`, one folder per
+commit, and leaves any other Stella you have alone.
+
+| Variable | |
+| --- | --- |
+| `JOBS=4` | fewer compiles at a time |
+| `STELLA_GIT=/path/to/clone` | fetch from another repository, for work on the fork |
+| `STELLA_COMMIT=<hash>` | build another commit |
+| `EMUMD2600_CACHE=<folder>` | keep it somewhere else |
+
+`tools/mdfw stella --list` shows what is in the cache, and `--prune` deletes
+the ones not used for 30 days.
+
+## Running a ROM
+
+```sh
+tools/mdfw run --tv pal tests/rom/bars-pal.bin
+tools/mdfw run --tv pal --headless --frames 600 --screenshot last.png tests/rom/bars-pal.bin
+```
+
+`--tv` is required, here or as `tv = pal` in `[run]` of the `mdfw.ini` in the
+current folder: Stella guesses the standard by running the ROM first and
+then resetting it, which a board on the bus would notice.
+
+`--headless` opens no window and no sound device, does not follow real time,
+ignores your Stella settings and uses a fixed random seed, so the same run
+gives the same picture. It runs `--frames N` frames (500), and `--screenshot FILE`
+saves the last one. `--log FILE` keeps what Stella says, and `--timeout N`
+stops it after N seconds. With no file named, `mdfw run` builds what `mdfw.ini`
+says and runs that. Anything after `--` goes to Stella as it is:
+`-- -resetat 20`, for one, switches the console off and on after frame 20.
+
+| Exit status | |
+| --- | --- |
+| 0 | every frame was run |
+| 1, 2 | `mdfw` or Stella could not start: read the message |
+| 3 | the ROM is missing or is not one, or the script has a line that cannot be read |
+| 4 | the picture, the report or the recording could not be saved |
+| 5 | told to quit before the last frame |
+| 6 | the emulation stopped by itself |
+| 10 | a `.mdfw`'s board jumped to Booster |
+| 11 | it drove the bus while the 6507 was writing |
+| 12 | its firmware failed |
+| 16 to 99 | its firmware ended the run with this code |
+| 124 | `--timeout` |
+| 128 + N | stopped by signal N: a crash |
+
+A ROM that shows a red screen still exits with 0: what counts as a pass is for
+the caller to decide.
+
+`--report FILE`, with `--headless`, saves what happened as JSON: the exit
+status and why the run ended, the scanlines of each frame (the first one is
+short: the ROM had not started its picture), the console's 128 bytes of RAM
+from `$80`, and what the board said if it ended the run.
+
+`--record FILE.avi`, with a window or without one, films the run in an AVI:
+each frame as a PNG that loses nothing, and the TIA's sound, centred on zero as
+Stella plays it. With a window, a frame that Stella had no time to draw is a copy
+of the next. A film ends at 2 GB, or when a reload changes the size of the
+picture. `ffmpeg` and the players made with it read it; to share one:
+`ffmpeg -i FILE.avi -pix_fmt yuv420p film.mp4`. Each frame lasts the same: a
+program whose frames differ in length plays with their average. A film whose run
+crashed or had a `--timeout` is unfinished.
+
+### A script of what is pressed
+
+`--script FILE`, with `--headless`, holds the joysticks, the switches and the
+board's buttons, frame by frame:
+
+```
+# frame  what
+60  p0 up fire
+90  p0                   # nothing held any more
+90  console select
+95  console
+100 tv bw
+120 set s_presses 7
+```
+
+| Line | |
+| --- | --- |
+| `FRAME p0 [up\|down] [left\|right] [fire]` | what player 0 holds from that frame on; `p1` for player 1 |
+| `FRAME console [reset] [select]` | the console's two buttons |
+| `FRAME tv color\|bw` | its TV switch |
+| `FRAME difficulty0 a\|b` | player 0's difficulty switch; `difficulty1` for player 1's |
+| `FRAME board [select] [up] [down]` | the Multi-device's own buttons, beside the options `select=`, `up=` and `down=` |
+| `FRAME set NAME VALUE` | writes a variable of `mdfw.ini`'s `[variables]`, by the name the report gives it: a whole number, `31` or `0x1F`. Written once: the firmware may change it after. A `const` one crashes the run |
+
+- **Frames** count from 0, as in the report's `lines`, and the lines go in their
+  order. A frame begins when the ROM ends its VSYNC. A change is there from the
+  start of its frame, and what is held stays until another line for the same thing.
+- **At power-on** the board starts before frame 0, so `0 board select` is a press
+  after it. To hold a button from power-on, use `-O select=0+1000`.
+- **Until its first line** everything is as Stella starts it: nothing held, colour,
+  and both difficulties at B, unless Stella knows the ROM and starts it otherwise.
+- **`p0` and `p1`** are joysticks: they do nothing in a ROM that Stella gives
+  another controller, such as paddles.
+- **A line that cannot be read** stops the run before its first frame, with its
+  number. A `.mdfw`'s firmware has started by then.
+
+## Building your firmware
+
+A `.mdfw` is the cartridge: your firmware's own C, compiled for this computer as
+a library that Stella asks for its answer on every bus cycle of the 6507. The
+runtime stands in for the Pico SDK and the board.
+
+Add emuMD2600 to your repository, pinned, and start from its files:
+
+```sh
+git submodule add https://github.com/sidecartridge/emuMD2600.git emu/emumd2600
+emu/emumd2600/tools/mdfw stella          # once for each user
+emu/emumd2600/tools/mdfw init            # mdfw.ini, and emu/mdfw_app.c, the glue
+emu/emumd2600/tools/mdfw skill install   # for coding agents, if you use them
+```
+
+| Command | |
+| --- | --- |
+| (`mdfw` is `emu/emumd2600/tools/mdfw`) | |
+| `mdfw init [DIR]` | add `mdfw.ini` and the glue file |
+| `mdfw build` | build the `.mdfw` that `mdfw.ini` describes, in `build/` |
+| `mdfw run [FILE]` | run a ROM or a `.mdfw`; with no file, build and run `mdfw.ini`'s |
+| `mdfw info FILE.mdfw` | its name, version and interface |
+| `mdfw stella` | build Stella; `--list` and `--prune` look after the cache |
+| `mdfw skill install` | link the skill into `.claude/skills` (`--user`, `--copy`) |
+
+1. List your sources in `mdfw.ini`, `main.c` included. Leave out what drives the
+   hardware itself: the bus engine (`romemul.c`), `hw_config.c`, the SD driver,
+   and the SDK's own libraries.
+2. The glue calls your `main()`, and is enough as `init` writes it. A stand-in of
+   your own for a function that is missing can go there too.
+3. `mdfw build`. If a function is undefined, a source that you left out has it:
+   add it, or define a stand-in.
+
+With no firmware yet, copy `firmware` and `rom` from `examples/hello`, and its
+`[sources]` and `[compile]`. The 2600 program is `rom/hello.asm`. `rom/Makefile`
+assembles it, with DASM or the Atari 2600 toolkit's container, into the header
+that `main.c` includes.
+
+`mdfw init` writes the keys of `mdfw.ini` with their explanation. It leaves out
+three: `build_dir` in `[firmware]` (`build/mdfw`), `ldflags` in `[compile]`, and
+`stella` in `[run]`, another Stella to run. With no `uuid`, a `uuid.txt` beside
+`mdfw.ini` is read. Besides:
+
+- **Headers** are looked for in your `shims`, then in the runtime's own (the Pico
+  SDK, FatFs, `debug.h`), then in your `include` folders. A header that includes
+  another in quotes finds the one beside it first.
+- **`EMUMD=1`** is defined, and `PICO_ON_DEVICE=0`, for code that has to differ.
+- **Pointers have 64 bits here.** `(uint32_t)&symbol - XIP_BASE` needs
+  `uintptr_t`, and a pointer does not fit in the FIFO between the cores. Enums and
+  `char` are as on the board.
+- **clang has no nested functions**, which GCC allows: move them out. ARM assembly
+  goes behind `defined(__arm__)`, as `__ARM_ARCH` is there on Apple Silicon too.
+- **The bus engine** that is modelled is the one with `romemul_start()` and
+  `romemul_watchStart()`, as in `examples/hello/firmware/romemul.h`, for 4 KB, or
+  banks of 4 KB (see [Bank switching](#bank-switching)).
+
+## Running a .mdfw
+
+`examples/hello` is a whole one: a firmware with its `main()`, and the 2600
+program it serves.
+
+```sh
+tools/mdfw build -f examples/hello/mdfw.ini
+tools/mdfw run --tv pal --headless --frames 300 -O select=1000,2000 -O up=3000 \
+    --screenshot last.png --report last.json examples/hello/build/hello.mdfw
+```
+
+UP reboots the example, so its `s_presses` counts from 0 again.
+
+| Option | |
+| --- | --- |
+| `-O KEY=VALUE` | an option of the `.mdfw`'s own; repeat it for more |
+| `--sd DIR` | the folder that is its microSD card; without it there is no card |
+| `-V` | show its debug output |
+
+These options are the runtime's:
+
+| `-O` | |
+| --- | --- |
+| `flash=FILE` | what the flash holds at power-on; `flash_save=1` also saves it there |
+| `settings=0` | do not make Booster's settings |
+| `select=MS[+HOLD],...` | press SELECT at MS milliseconds from power-on, for HOLD (200); the same for `up=` and `down=`. `select=0+1000` holds it from power-on |
+| `contention=count` | count the writes to an address the board drives (`mdfw.contentions`), instead of ending the run at the first |
+| `every_cycle=1` | wake a core that waits at every cycle, for a test: slow. The 6507 sees the same if the firmware's loops use the bus, a watcher, a FIFO, a lock, the command channel or `time_reached()` |
+
+Stella's saved states, time machine and format changes are off with a `.mdfw`:
+its program cannot go back, and it was told the format at power-on. Reloading
+the ROM (Ctrl+R) switches the board off and on. With a window,
+a board that ends the run leaves you in Stella's debugger, with the reason.
+
+### Time
+
+The firmware's cores and the 6507 take turns, so a run repeats exactly. A core
+runs until it waits: in a sleep, a FIFO, a lock, or a loop that finds nothing
+new in the bus, the clock or a watcher. **It takes no emulated time**, so a run
+says whether the firmware does the right thing, and never whether it does it in
+time. `runtime/turns.h` has the rules.
+
+- A loop that finds nothing looks again up to 64 cycles later. The bus, a
+  watcher, a FIFO, a lock, a byte of the command channel or the time
+  `time_reached()` asks about wakes it at once; a plain variable that the other core changes, or the clock read as a
+  number, does not.
+- A loop on a plain variable needs `tight_loop_contents()` in it; without it the
+  run ends after 10 seconds.
+- The bus engine is a model of `romemul.h`'s functions (`runtime/engine.c`).
+  A loop that reads the pins through `sio_hw` is not run: its core stops there,
+  and the log says so. The wait for a hand-over is one of those. Core 1's loop
+  that hears the command channel is not: see below.
+
+### The board
+
+| Part | Here |
+| --- | --- |
+| Flash | 16 MB at `XIP_BASE`, blank unless `flash=` says otherwise. The chip's address `0x10000000` is not there on a computer: read through `XIP_BASE` |
+| Booster's settings | made if the flash has none: `BOOT_FEATURE` is `mdfw.ini`'s `uuid`, `TV_STANDARD` is `--tv`'s |
+| A jump to Booster | the run ends with status 10. In a build for a computer the app calls `poweronHostJump(stackTop, resetHandler)`, which the runtime has |
+| Pins | all 48, low unless driven, pulled up or pressed. The port's have what is on the bus |
+| Buttons | SELECT (GPIO 1), UP (22) and DOWN (31), high while pressed, by reads and by the interrupts of their edges |
+| LEDs | each change of EMUL (GPIO 4) and VOL (5) is in the log with its time; the report has `mdfw.emul_led` and `mdfw.emul_led_changes`, and the same for `vol` |
+| `printf` | goes to the log |
+
+**A power-on** gives the firmware fresh variables, zeros in the watchdog's
+scratch registers and noise in `__uninitialized_ram`. The board runs alone until
+it serves, for up to 2 seconds, and then the 6507 starts.
+
+**`watchdog_reboot()`** keeps `__uninitialized_ram` and the scratch registers
+(but 4, which the SDK clears), and the 6507 runs on. The board drives nothing for 8 ms, the longest measured on
+the console, so a program that is still reading the cartridge runs wild, as it
+would there. The example leaves the cartridge first, and
+`examples/hello/mdfw-fails.ini` builds one that comes back too soon.
+
+### The microSD card
+
+It is FatFs (`ff.h`) on the folder of `--sd`, or of `sd` in `mdfw.ini`'s `[run]`:
+names ignore case, and what the firmware writes is there afterwards. Without a
+folder the first use of the card, or a mount at once, gives `FR_NOT_READY`. There
+is no driver below FatFs: leave `hw_config.c` out of `[sources]`, and if the
+firmware has the template's `sdcard.h`, list `runtime/template/sdcard.c` in place
+of its `sdcard.c`.
+`hardware/spi.h`, `sd_card.h` and `sd_timeouts.h` have the names that other code
+uses, `sd_get_by_num()` finds no card driver, and a card's speed is not modelled.
+
+### Wi-Fi
+
+With `[wifi]` in `mdfw.ini`, the firmware's own network code (`cyw43_arch`, lwIP
+and what it builds on them) runs as it is, through this computer's connection:
+libslirp, [which the README installs](../README.md#1-install-what-it-needs), makes the
+device's connections as an ordinary program, with no permissions to give.
+
+```ini
+[compile]
+include = rp/src              ; where lwipopts.h is
+
+[wifi]
+lwip = pico-sdk/lib/lwip      ; default: 2.2.1, the SDK's, downloaded once
+apps = http/http_client.c     ; the lwIP apps you use, from its src/apps
+arch = poll                   ; or background, as pico_cyw43_arch_lwip_* has it
+```
+
+Leave lwIP and the CYW43 driver out of `[sources]`. Joining any network works,
+whatever its password. The device is then `10.0.2.15`; `10.0.2.2` is this
+computer, so its `localhost:8000` is `http://10.0.2.2:8000/` there.
+
+| `-O` | |
+| --- | --- |
+| `wifi=badauth` | joining fails as with a wrong password; also `nonet`, `fail`, and `off`, where a scan finds nothing |
+| `wifi_join_ms=N` | how long joining takes (250) |
+| `wifi_rssi=N` | the signal, in dBm (-45) |
+| `wifi_forward=tcp:8080:80` | `localhost:8080` reaches the device's port 80; several with commas, `udp:` too |
+| `wifi_pcap=FILE` | save every frame, for Wireshark |
+| `board_id=E6614103E74D4401` | the board's ID; the MAC address ends with its last 3 bytes |
+
+- The answers come in the computer's time, so a run that uses the network does not
+  repeat exactly. While frames are moving, a headless run is held to real time.
+- An access point starts, and nothing can join it. The radio is not emulated.
+- lwIP's HTTP client leaves `altcp_recved()` to your `recv_fn`: without it, a page
+  larger than `TCP_WND` stops half way, as on the board.
+
+`examples/wifi` fetches a page and shows its HTTP status on the TV:
+
+```sh
+tools/mdfw build -f examples/wifi/mdfw.ini
+tools/mdfw run --tv pal --headless --frames 300 --screenshot last.png \
+    -O url=http://10.0.2.2:8000/ examples/wifi/build/wi-fi.mdfw
+```
+
+### Bluetooth controllers
+
+A firmware that takes controllers with
+[Bluepad32](https://github.com/ricardoquesada/bluepad32), as a custom platform,
+runs with pads that a file plays, in place of the radio.
+Add `[bluetooth]` to `mdfw.ini`, next to `[wifi]` (the Bluetooth
+controller is the Wi-Fi chip's, brought up by `cyw43_arch_init()`, so
+`[bluetooth]` without `[wifi]` is refused), and keep the firmware's
+platform (its `struct uni_platform` and the code that calls `uni_init()`)
+in `[sources]`; leave Bluepad32 and BTstack out, as with lwIP.
+
+```ini
+[wifi]
+arch = poll
+
+[bluetooth]                   ; nothing to set
+```
+
+The runtime stands in for `uni.h`: `struct uni_platform` (every member, so a
+designated initialiser builds as it is), `uni_hid_device_t` with its
+`name`, `controller` and `report_parser`, `uni_gamepad_t` and the
+`DPAD_*`, `BUTTON_*` and `MISC_BUTTON_*` bits, the `uni_bt_*` calls (the
+`_safe` ones wait for the next poll, as calls from another task do; the
+`_unsafe` ones run at once), and `uni_hid_device_get_idx_for_instance()`
+and `_get_instance_for_idx()`, where an index is a place in the device
+table, as in Bluepad32. The firmware's own `sdkconfig.h` is read for
+`CONFIG_BLUEPAD32_MAX_DEVICES` (4 without one). What a platform does not
+use (the console, properties, the HID parsers) is not there, so code that
+calls it fails to build rather than to link.
+
+The pads come from a script, one line per event, named with
+`-O pads=FILE`:
+
+```
+# ms   slot  what
+0      0     connect Xbox Wireless Controller
+500    0     state buttons=0x1 lx=-512        # A down, stick hard left
+700    0     state buttons=0                  # A up; the stick stays
+1000   1     connect                          # a second pad, unnamed
+1000   1     norumble                         # with no motors
+3000   0     disconnect
+```
+
+| Line | |
+| --- | --- |
+| `MS SLOT connect [NAME]` | A pad arrives in slot `SLOT` (0 to `CONFIG_BLUEPAD32_MAX_DEVICES` - 1): offered to `on_device_discovered` as a gamepad (a platform that declines is obeyed), then `on_device_connected`, `on_device_ready` (anything but `UNI_ERROR_SUCCESS` drops it again, as Bluepad32 does) and one `on_controller_data` at rest. The name is the rest of the line, and empty without one, as Bluepad32 hands some pads |
+| `MS SLOT state KEY=VALUE...` | The pad's report changes and `on_controller_data` is called: `buttons` (`BUTTON_*` bits), `misc` (`MISC_BUTTON_*`), `dpad` (`DPAD_*`), `lx ly rx ry` (the sticks, -512 to 511, 0 at rest), `lt rt` (brake and throttle, 0 to 1023); hex (`0x3`) or decimal. A key not given keeps its value |
+| `MS SLOT disconnect` | `on_device_disconnected`, and the slot is empty |
+| `MS SLOT norumble` | The pad's `report_parser.play_dual_rumble` becomes NULL, as on a pad with no motors |
+
+`MS` is emulated milliseconds from `uni_init()`, so `0` is as soon as
+Bluetooth is up; lines are in time order, `#` starts a comment, and a
+line that is wrong is reported with its number and left out. Events fire
+inside `cyw43_arch_poll()`, where BTstack would fire the callbacks on the
+Pico W, so the firmware has to poll the chip from its main loop, as a
+`pico_cyw43_arch_lwip_poll` firmware does (`arch = background` is not
+covered: nothing polls for it yet).
+
+What the firmware asks of a pad goes to the log, as does the script's
+progress, without `-V`, so a headless run can be checked with `grep` on
+its `--log`:
+
+```
+md: Pads: Bluepad32: scanning
+md: Pads: Bluepad32: pad 0 connected "Xbox Wireless Controller"
+md: Pads: Bluepad32: pad 0 ready
+md: Pads: Bluepad32: pad 0 leds=0x01
+md: Pads: Bluepad32: pad 0 rumble weak=0 strong=200 for 100 ms
+md: Pads: Bluepad32: bonds forgotten
+md: Pads: Bluepad32: pad 0 disconnected
+```
+
+Things to know:
+
+- **There is no radio.** No scanning for real pads, no pairing, no bonds
+  (`uni_bt_del_keys_*` only logs), and no host joystick yet: a controller
+  on your computer does not reach the firmware. `uni_bt_start_scanning_*`
+  logs and sets what `uni_bt_is_scanning()` says; the script's pads
+  connect whether or not the firmware is scanning.
+- **Slots are the script's choice**, where Bluepad32 would give a pad the
+  first free one, so a test can fill slot 2 on its own.
+- **A power cycle** (or `watchdog_reboot()`) switches the
+  chip off, pads and all, with no `on_device_disconnected`, and forgets
+  the platform, as its RAM would be. When the firmware sets it again and
+  calls `uni_init()`, the script is read again and plays from the start,
+  as bonded pads would come back after a reboot.
+- **`uni_bt_disconnect_device_safe(idx)`** drops the scripted pad in that
+  slot at the next poll. A later `state` line for it is reported as not
+  connected and left out; a later `connect` fills the slot again.
+
+### Bank switching
+
+A firmware whose `banks.h`, `romemul.h` and, below, `channel.h` declare what those
+of [tests/banks](../tests/banks) do lists its `banks.c` in `mdfw.ini` as it is, and
+gives the same definitions as its own build. `tests/cart` is a whole one.
+
+```ini
+[sources]
+files =
+    glue.c
+    ../rp/src/banks.c
+
+[compile]
+defines = VCSROM_MASK=1
+
+[variables]
+report =
+    glue.c: vcsromBanks.switches
+    glue.c: vcsromBanks.current
+    glue.c: vcsromBanks.strays
+```
+
+- **What runs.** The firmware's own scheme says which reads switch and to which
+  bank, and its own banks in memory are served. Its `banks_start()` and
+  `banks_setPageWork()` are replaced by the runtime's, because their loops only
+  work on real pins. So a pass here says nothing about those loops or their
+  timing.
+- **Schemes.** F8, F6, F4, EF, DF, BF, JANE and F0. `banks_start()` returns
+  false for the others (RAM on the cartridge, slices, hotspots with A12 low, FE,
+  DPC+), and the log says why.
+- **The switch** is in time for the hotspot's own read: without the mask the 6507
+  gets the new bank's byte there, as on the board.
+- **The drive mask.** With `VCSROM_MASK` an entry has the byte in bits 0-7 and
+  the pins that are driven in bits 8-15. The pins that are not keep what the bus
+  had, and a write to such an address is no contention.
+- **The page work** is called at each switch to bank 0. Hotspots read while it
+  runs are served when it ends, up to four of each group of hotspots and the
+  first group's first. `vcsromPageWork.late` counts the runs that ended with one
+  waiting.
+- **Alignment** is checked only to 4 KB, all that a computer guarantees. With the
+  mask the board needs 8 KB, so a bank that `romemul_start()` accepts here may be
+  refused there.
+
+### The command channel
+
+The 6507 sends the board a byte by reading an address of the command page, and
+reads the answer in the ROM. The firmware's sources are listed as they are, with
+or without `banks.c`:
+
+```ini
+[sources]
+files =
+    glue.c
+    ../rp/src/channel.c
+
+[compile]
+defines = VCSROM_CHANNEL=1
+
+[variables]
+report =
+    glue.c: channel_count
+```
+
+- **What runs.** The firmware's `channel_captureStay()`, its parser, its commands
+  and its answers. Core 1's loop round the capture is the runtime's.
+- **The folder of `channel.h`** goes in `mdfw.ini`'s `include`, even if the
+  firmware finds it another way. So does that of `banks.h`.
+- **Core 1's own loop** becomes the capture at its first read of the pins through
+  `sio_hw`, and the log says so. Whatever else that loop does is not run.
+- **A stay on the pages is one byte**, the first address of it, taken in its first
+  cycle. Core 0 has its turn at once if it is going round its loop, not if it
+  sleeps, so an answer can be there in the 6507's next cycle.
+- **While core 1 is in a page work** it hears nothing. A stay that outlasts the
+  work is taken when it ends.
+- **F0's loop** does not hear the channel, and the log says so.
+- **What a pass does not say.** The board's cores take time and its address lines
+  settle; here neither happens. So no stay is
+  too short, and what the firmware measures of its own loops says nothing of the
+  board's.
+
+**An input window** is the same thing on another page: the 6507 reads an address
+that has its joysticks or its switches in the low byte. With
+[a script](#a-script-of-what-is-pressed), a run can check that the firmware sees
+what is pressed, as `tests/cart_test.py` does. A read whose index crosses a page
+touches another page first, and the stay's one byte is that one's.
+
+### The report
+
+`--report FILE` saves the end of a run as JSON: its status, the lines of each
+frame, the console's RAM, and the firmware's variables listed in `mdfw.ini`:
+
+```ini
+[variables]
+report =
+    src/main.c: frames
+    src/main.c: state.lives
+```
+
+Each is a C expression and a source where it can be seen, `static` ones
+included. `mdfw.served` is a hash of every cycle and its answer: two runs with
+the same one were the same for the 6507.
+
+## Checking
+
+```sh
+make check         # every check, on this computer
+make check-linux   # the same from a clean clone in a Linux container (Docker)
+```
+
+The pictures in `tests/rom` are compared by pixels, because each system's zlib
+packs a PNG its own way. After changing `tests/rom/bars.asm`,
+`tests/run_test.py --store` stores them again, and `tests/hello_test.py` and
+`tests/wifi_test.py --store` the examples': look at them before committing.
+
+`mdfw run` finds the Stella that `mdfw stella` built, or the one of
+`$EMUMD2600_STELLA` or `--stella`.
