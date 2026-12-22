@@ -101,7 +101,7 @@ These options are the runtime's:
 | `settings=0` | do not make Booster's settings |
 | `select=MS[+HOLD],...` | press SELECT at MS milliseconds from power-on, for HOLD (200); the same for `up=` and `down=`. `select=0+1000` holds it from power-on |
 | `contention=count` | count the writes to an address the board drives (`mdfw.contentions`), instead of ending the run at the first |
-| `every_cycle=1` | wake a core that waits at every cycle, for a test: slow. The 6507 sees the same if the firmware's loops use the bus, a watcher, a FIFO, a lock or `time_reached()` |
+| `every_cycle=1` | wake a core that waits at every cycle, for a test: slow. The 6507 sees the same if the firmware's loops use the bus, a watcher, a FIFO, a lock, the command channel or `time_reached()` |
 
 Stella's saved states, time machine and format changes are off with a `.mdfw`:
 its program cannot go back, and it was told the format at power-on. Reloading
@@ -117,14 +117,15 @@ says whether the firmware does the right thing, and never whether it does it in
 time. `runtime/turns.h` has the rules.
 
 - A loop that finds nothing looks again up to 64 cycles later. The bus, a
-  watcher, a FIFO, a lock or the time `time_reached()` asks about wakes it at
-  once; a plain variable that the other core changes, or the clock read as a
+  watcher, a FIFO, a lock, a byte of the command channel or the time
+  `time_reached()` asks about wakes it at once; a plain variable that the other core changes, or the clock read as a
   number, does not.
 - A loop on a plain variable needs `tight_loop_contents()` in it; without it the
   run ends after 10 seconds.
 - The bus engine is a model of `romemul.h`'s functions (`runtime/engine.c`).
   A loop that reads the pins through `sio_hw` is not run: its core stops there,
-  and the log says so. The wait for a hand-over is one of those.
+  and the log says so. The wait for a hand-over is one of those. Core 1's loop
+  that hears the command channel is not: see below.
 
 ### The board
 
@@ -178,8 +179,6 @@ report =
 - **Schemes.** F8, F6, F4, EF, DF, BF, JANE and F0. `banks_start()` returns
   false for the others (RAM on the cartridge, slices, hotspots with A12 low, FE,
   DPC+), and the log says why.
-- **The command channel is not modelled.** With `VCSROM_CHANNEL` the banks switch,
-  but nothing the 6507 sends arrives, and the log says so.
 - **The switch** is in time for the hotspot's own read: without the mask the 6507
   gets the new bank's byte there, as on the board.
 - **The drive mask.** With `VCSROM_MASK` an entry has the byte in bits 0-7 and
@@ -192,6 +191,45 @@ report =
 - **Alignment** is checked only to 4 KB, all that a computer guarantees. With the
   mask the board needs 8 KB, so a bank that `romemul_start()` accepts here may be
   refused there.
+
+### The command channel
+
+The 6507 sends the board a byte by reading an address of the command page, and
+reads the answer in the ROM. A firmware with private-firmware's `channel.h` lists
+its sources as they are, with or without `banks.c`:
+
+```ini
+[sources]
+files =
+    glue.c
+    ../rp/src/channel.c
+    ../rp/src/chancore.c
+
+[compile]
+defines = VCSROM_CHANNEL=1
+
+[variables]
+report =
+    glue.c: vcsromChannel.stats.bytes
+    glue.c: vcsromChannel.stats.answered
+    glue.c: vcsromChannelRejects
+```
+
+- **What runs.** The firmware's `channel_captureStay()`, its parser, its commands
+  and its answers. Core 1's loop round the capture is the runtime's.
+- **The folder of `channel.h`** goes in `mdfw.ini`'s `include`, even if the
+  firmware finds it another way. So does that of `banks.h`.
+- **Core 1's own loop** becomes the capture at its first read of the pins through
+  `sio_hw`, and the log says so. Whatever else that loop does is not run.
+- **A stay on the pages is one byte**, the first address of it, taken in its first
+  cycle. Core 0 has its turn at once if it is going round its loop, not if it
+  sleeps, so an answer can be there in the 6507's next cycle.
+- **While core 1 is in a page work** it hears nothing. A stay that outlasts the
+  work is taken when it ends.
+- **F0's loop** does not hear the channel, and the log says so.
+- **What a pass does not say.** The board's cores take time and its address lines
+  settle; here neither happens. So `vcsromChannelRejects` stays 0, and the
+  firmware's longest gap and longest poll say nothing of the board's.
 
 ### The report
 

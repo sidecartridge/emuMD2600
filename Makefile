@@ -91,6 +91,13 @@ build/banks_test build/banks_mask_test: runtime/*.c runtime/*.h runtime/shim/*.h
 build/banks_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1
 build/banks_mask_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1 -DVCSROM_MASK=1
 
+build/channel_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
+		include/*.h tests/console.h tests/channel_test.c tests/banks/*
+	@mkdir -p build
+	$(CC) $(TEST_CFLAGS) $(BANKS_FLAGS) -Itests/banks runtime/*.c tests/banks/channel.c \
+		tests/channel_test.c -lpthread -o $@
+build/channel_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1 -DVCSROM_MASK=1 -DVCSROM_CHANNEL=1
+
 build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
 		runtime/bluepad32/*.c runtime/bluepad32/shim/*.h runtime/bluepad32/shim/*/*.h \
 		include/*.h tests/console.h tests/bluepad32_test.c
@@ -100,7 +107,8 @@ build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.
 
 # These two wait 10 s for a core that never stops: beside the others.
 test: build/turns_test build/runtime_test build/main_test build/board_test \
-		build/banks_test build/banks_mask_test build/bluepad32_test test-reboot
+		build/banks_test build/banks_mask_test build/channel_test build/bluepad32_test \
+		test-reboot
 	rm -rf build/test-sd build/test-pads
 	build/turns_test stuck & a=$$!; build/turns_test printing & b=$$!; \
 		build/turns_test && wait $$a && wait $$b
@@ -109,6 +117,7 @@ test: build/turns_test build/runtime_test build/main_test build/board_test \
 	build/board_test
 	build/banks_test
 	build/banks_mask_test
+	build/channel_test
 	build/bluepad32_test build/test-pads
 
 test-bluetooth: build/bluepad32_test
@@ -136,5 +145,5 @@ stella:
 
 clean:
 	rm -rf build/runtime_test build/main_test build/board_test build/banks_test* \
-		build/banks_mask_test* build/bluepad32_test build/wifi_test \
+		build/banks_mask_test* build/channel_test build/bluepad32_test build/wifi_test \
 		build/test-sd build/test-pads examples/*/build

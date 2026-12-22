@@ -14,6 +14,14 @@
 
 #include "emumd2600_plugin.h"
 
+/* The port's pins, unless the board's header says. */
+#ifndef ADDR_GPIO_BASE
+#define ADDR_GPIO_BASE 6 /* A0 */
+#endif
+#ifndef CE_GPIO
+#define CE_GPIO 30 /* A12 */
+#endif
+
 void mdfw_engine_reset(void);
 bool mdfw_engine_live(void); /* romemul_start() was called */
 
@@ -38,6 +46,19 @@ bool mdfw_engine_switched(void);
 /* banks.c's part of a cycle, and of a reset. */
 void mdfw_banks_cycle(uint16_t addr);
 void mdfw_banks_reset(void);
+bool mdfw_banks_working(void); /* core 1 is in a page work */
+
+/* The command channel's capture (channel.c). On core 1: is there a byte to
+ * take, and take it. */
+void mdfw_channel_cycle(uint16_t addr);
+void mdfw_channel_reset(void);
+bool mdfw_channel_waiting(void);
+void mdfw_channel_take(void);
+/* What the firmware's capture reads while it takes one; false: not it. */
+bool mdfw_channel_pins(uint32_t *pins);
+bool mdfw_channel_counter(uint32_t *cycles);
+/* What core 1's own loop is here. Returns if this is not one. */
+void mdfw_channel_loop(void);
 
 /* What the port's pins have (pins.c). */
 uint16_t mdfw_engine_addr(void);

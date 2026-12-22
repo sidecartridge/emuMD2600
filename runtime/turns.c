@@ -52,6 +52,7 @@ typedef struct {
   uint64_t asked;    /* the earliest time it asked about in this turn */
   uint64_t polled;   /* sources polled in this turn, a bit each */
   uint64_t watching; /* and while it waits: the ones that wake it */
+  bool idle;         /* it waits in a loop that found nothing */
   unsigned clock_reads, spins;
 } core_t;
 
@@ -277,7 +278,9 @@ static void idle_wait(core_t *c, uint64_t cycles) {
   uint64_t until = s_cycle + (s_every_cycle ? 1u : cycles);
   if (c->asked < until) until = c->asked;
   c->watching = c->polled;
+  c->idle = true;
   mdfw_wait(NULL, NULL, until > s_cycle ? until : s_cycle + 1u);
+  c->idle = false;
 }
 
 /* A timer's callback, or a poll beside main, in a loop: time stands still. */
@@ -306,6 +309,12 @@ bool mdfw_idle(unsigned source) {
 void mdfw_wake(unsigned source) {
   for (int i = 0; i < 2; i++) {
     if (s_core[i].live && (s_core[i].watching >> source & 1u)) s_core[i].woken = true;
+  }
+}
+
+void mdfw_wake_idle(void) {
+  for (int i = 0; i < 2; i++) {
+    if (s_core[i].live && s_core[i].idle) s_core[i].woken = true;
   }
 }
 
