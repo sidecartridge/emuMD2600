@@ -55,6 +55,7 @@ typedef struct {
   uint32_t changes;
 } mdfw_led_t;
 extern mdfw_led_t mdfw_leds[2]; /* EMUL, VOL */
+extern uint8_t mdfw_buttons;    /* held by a script: SELECT 1, UP 2, DOWN 4 */
 uint64_t mdfw_powered_us(void); /* turns.c */
 void mdfw_runtime_pins_power_on(bool cold);
 void mdfw_runtime_pins_reset(void);

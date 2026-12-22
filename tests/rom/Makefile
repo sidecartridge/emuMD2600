@@ -3,11 +3,13 @@
 # toolkit's container.
 DASM ?= dasm
 
-all: bars-pal.bin bars-ntsc.bin bus.bin
+all: bars-pal.bin bars-ntsc.bin bus.bin inputs.bin
 
 bars-pal.bin: bars.asm
 	$(DASM) $< -f3 -DNTSC=0 -o$@
 bars-ntsc.bin: bars.asm
 	$(DASM) $< -f3 -DNTSC=1 -o$@
 bus.bin: bus.asm
+	$(DASM) $< -f3 -o$@
+inputs.bin: inputs.asm
 	$(DASM) $< -f3 -o$@

@@ -46,6 +46,8 @@ These rules win over "Working style" below where the two differ.
 - `runtime/turns.h` has the rules by which the 6507 and the firmware's cores take turns. Runtime code
   that waits does it through `mdfw_wait()` or `mdfw_idle()`: never a lock, a sleep or the computer's
   clock. `tests/turns_test.c` has a check for each rule.
+- A run's script is read by the fork (`src/emucore/RunScript.cxx`), which writes the board's buttons as
+  the variable `mdfw.buttons`. `tests/script_test.py` has its checks.
 - `runtime/pins.c`, `flash.c` and `ram.c` stand in for the 2600 board's own parts, and
   `tests/board_test.c` has a check for each. What outlives a reboot is marked `MDFW_KEEP`.
 - `runtime/banks.c` stands in for a firmware's `banks_start()`, whose own copy gives way because

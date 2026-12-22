@@ -37,6 +37,7 @@ test-run:
 
 test-hello:
 	python3 tests/hello_test.py
+	python3 tests/script_test.py
 
 # Skipped without the template's checkout.
 test-template:
