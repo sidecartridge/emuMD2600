@@ -184,6 +184,43 @@ static void check_buttons(void) {
   }
 }
 
+/* A run's script writes mdfw.buttons between two bus calls: an edge for each,
+ * beside the options' presses, and a loop that polls the pin sees it. */
+static void fw_poll(void);
+static uint32_t s_pressed_at;
+static void check_script(void) {
+  static const struct {
+    uint32_t at_us;
+    uint8_t held;
+  } script[] = {{1000, 1}, {2000, 3}, {4000, 4}, {6000, 0}};
+  s_edges = 0;
+  start(fw_buttons, "up=3+2");
+  for (int i = 0; i < 4; i++) {
+    console_until_us(script[i].at_us);
+    mdfw_buttons = script[i].held;
+  }
+  console_until_us(8000);
+  CHECK(s_edges == 6);
+  CHECK(edge_is(0, SELECT, GPIO_IRQ_EDGE_RISE, 1000));
+  CHECK(edge_is(1, UP, GPIO_IRQ_EDGE_RISE, 2000));
+  CHECK((edge_is(2, SELECT, GPIO_IRQ_EDGE_FALL, 4000) && edge_is(3, DOWN, GPIO_IRQ_EDGE_RISE, 4000)) ||
+        (edge_is(3, SELECT, GPIO_IRQ_EDGE_FALL, 4000) && edge_is(2, DOWN, GPIO_IRQ_EDGE_RISE, 4000)));
+  CHECK(edge_is(4, UP, GPIO_IRQ_EDGE_FALL, 5000)); /* the option's, by then */
+  CHECK(edge_is(5, DOWN, GPIO_IRQ_EDGE_FALL, 6000));
+  stop();
+
+  s_pressed_at = 0;
+  start(fw_poll, "");
+  console_until_us(3000);
+  CHECK(s_pressed_at == 0);
+  mdfw_buttons = 1;
+  console_cycle(0x80, 0, 0);
+  console_cycle(0x80, 0, 0);
+  CHECK(s_pressed_at >= 3000 && s_pressed_at <= 3010);
+  stop();
+  mdfw_buttons = 0;
+}
+
 /* Other ways to ask for the same: a handler of the whole bank; a masked loop
  * that never waits outside the mask; a pin whose level a press cannot change;
  * a button that ends a wait before the 6507 runs. */
@@ -223,7 +260,6 @@ static void fw_pulled_up(void) {
   romemul_start(s_rom);
   for (;;) sleep_ms(1000);
 }
-static uint32_t s_pressed_at;
 static void fw_before(void) {
   gpio_set_irq_callback(on_edge);
   enable_edges();
@@ -480,6 +516,7 @@ int main(void) {
   check_booster(); /* first: the flash is read once */
   check_pins();
   check_buttons();
+  check_script();
   check_other_ways();
   check_poll();
   check_leds();

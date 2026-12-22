@@ -51,7 +51,7 @@ stops it after N seconds. Anything after `--` goes to Stella as it is:
 | --- | --- |
 | 0 | every frame was run |
 | 1, 2 | `mdfw` or Stella could not start: read the message |
-| 3 | the ROM is missing, or is not one |
+| 3 | the ROM is missing or is not one, or the script has a line that cannot be read |
 | 4 | the picture or the report could not be saved |
 | 5 | told to quit before the last frame |
 | 6 | the emulation stopped by itself |
@@ -69,6 +69,42 @@ the caller to decide.
 status and why the run ended, the scanlines of each frame (the first one is
 short: the ROM had not started its picture), the console's 128 bytes of RAM
 from `$80`, and what the board said if it ended the run.
+
+### A script of what is pressed
+
+`--script FILE`, with `--headless`, holds the joysticks, the switches and the
+board's buttons, frame by frame:
+
+```
+# frame  what
+60  p0 up fire
+90  p0                   # nothing held any more
+90  console select
+95  console
+100 tv bw
+120 set s_presses 7
+```
+
+| Line | |
+| --- | --- |
+| `FRAME p0 [up\|down] [left\|right] [fire]` | what player 0 holds from that frame on; `p1` for player 1 |
+| `FRAME console [reset] [select]` | the console's two buttons |
+| `FRAME tv color\|bw` | its TV switch |
+| `FRAME difficulty0 a\|b` | player 0's difficulty switch; `difficulty1` for player 1's |
+| `FRAME board [select] [up] [down]` | the Multi-device's own buttons, beside the options `select=`, `up=` and `down=` |
+| `FRAME set NAME VALUE` | writes a variable of `mdfw.ini`'s `[variables]`, by the name the report gives it: a whole number, `31` or `0x1F`. Written once: the firmware may change it after. A `const` one crashes the run |
+
+- **Frames** count from 0, as in the report's `lines`, and the lines go in their
+  order. A frame begins when the ROM ends its VSYNC. A change is there from the
+  start of its frame, and what is held stays until another line for the same thing.
+- **At power-on** the board starts before frame 0, so `0 board select` is a press
+  after it. To hold a button from power-on, use `-O select=0+1000`.
+- **Until its first line** everything is as Stella starts it: nothing held, colour,
+  and both difficulties at B, unless Stella knows the ROM and starts it otherwise.
+- **`p0` and `p1`** are joysticks: they do nothing in a ROM that Stella gives
+  another controller, such as paddles.
+- **A line that cannot be read** stops the run before its first frame, with its
+  number. A `.mdfw`'s firmware has started by then.
 
 ## Running a .mdfw
 
@@ -230,6 +266,13 @@ report =
 - **What a pass does not say.** The board's cores take time and its address lines
   settle; here neither happens. So `vcsromChannelRejects` stays 0, and the
   firmware's longest gap and longest poll say nothing of the board's.
+
+**The input windows**, where the 6507 shows the board its joysticks and switches,
+go through the same capture. Add `../rp/src/input.c` to the sources, `VCSROM_INPUT=1`
+to the defines, and variables such as `../rp/src/input.c: vcsromInput.set.swcha` to
+the report. With [a script](#a-script-of-what-is-pressed), a run can check that the
+firmware sees what is pressed. A read whose index crosses a page touches another
+window first, and the stay's one byte is that window's.
 
 ### The report
 

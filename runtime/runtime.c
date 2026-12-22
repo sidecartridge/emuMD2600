@@ -441,6 +441,7 @@ static const emumd2600_variable_t *variables(void) {
       {"mdfw.emul_led_changes", &mdfw_leds[0].changes, sizeof(mdfw_leds[0].changes)},
       {"mdfw.vol_led", &mdfw_leds[1].on, sizeof(mdfw_leds[1].on)},
       {"mdfw.vol_led_changes", &mdfw_leds[1].changes, sizeof(mdfw_leds[1].changes)},
+      {"mdfw.buttons", &mdfw_buttons, sizeof(mdfw_buttons)},
       {NULL, NULL, 0}};
   if (s_all) return s_all;
   size_t n = 0;

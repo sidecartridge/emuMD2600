@@ -5,8 +5,8 @@
  * File: pins.c
  * Description: The RP2350B's 48 pins (hardware/gpio.h). The cartridge port's
  *              have what is on the bus. The three buttons are pressed by a
- *              schedule, with their edges as interrupts, and the two LEDs are
- *              reported. Any other pin that the firmware does not drive reads
+ *              schedule or a run's script, with their edges as interrupts, and
+ *              the two LEDs are reported. Any other pin that the firmware does not drive reads
  *              low, or high with its pull-up.
  *
  * Options: select=MS[+HOLD][,MS[+HOLD]...], and the same for up= and down=:
@@ -92,6 +92,10 @@ static button_t s_buttons[3] = {{.option = "select", .pin = SELECT_GPIO},
                                 {.option = "up", .pin = SELECT_UP_GPIO},
                                 {.option = "down", .pin = SELECT_DOWN_GPIO}};
 static uint64_t s_pressed;               /* the pins of those held */
+/* Held by a run's script, in the order of s_buttons (`mdfw.buttons`): a finger
+ * stays there when the power goes. */
+uint8_t mdfw_buttons MDFW_KEEP;
+static uint8_t s_buttons_seen;
 static uint64_t s_next_change = MDFW_NEVER; /* us from power-on */
 
 static void read_schedule(button_t *b) {
@@ -221,12 +225,13 @@ bool mdfw_runtime_pins_irq(void) {
 uint64_t mdfw_runtime_pins_next(void) { return pins_asking() ? 0 : s_next_change; }
 
 void mdfw_runtime_pins_advance(void) {
-  if (s_next_change == MDFW_NEVER) return;
   const uint64_t now = mdfw_powered_us();
-  if (now < s_next_change) return;
+  if (now < s_next_change && mdfw_buttons == s_buttons_seen) return;
+  s_buttons_seen = mdfw_buttons;
   uint64_t pressed = 0, next = MDFW_NEVER;
   for (int i = 0; i < 3; i++) {
     const button_t *b = &s_buttons[i];
+    if (mdfw_buttons >> i & 1u) pressed |= BIT(b->pin);
     for (unsigned n = 0; n < b->presses; n++) {
       const uint64_t from = b->press[n].from, to = b->press[n].to;
       if (now >= from && now < to) pressed |= BIT(b->pin);

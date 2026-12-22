@@ -787,8 +787,9 @@ def cmd_run(args):
     tv = args.tv or (proj.get("run", "tv") if proj else "")
     if tv not in ("pal", "ntsc"):
         fail("which TV? Say --tv pal or --tv ntsc")
-    if (args.frames or args.screenshot or args.report) and not args.headless:
-        fail("--frames, --screenshot and --report need --headless")
+    if (args.frames or args.screenshot or args.report
+            or args.script is not None) and not args.headless:
+        fail("--frames, --screenshot, --report and --script need --headless")
 
     stella = stella_path(args, proj)
     warn_if_stale(stella)
@@ -809,6 +810,8 @@ def cmd_run(args):
         if os.path.exists(args.report):
             os.remove(args.report)
         cmd += ["-report", os.path.abspath(args.report)]
+    if args.script is not None:
+        cmd += ["-script", os.path.abspath(args.script)]
     sd = os.path.abspath(args.sd) if args.sd else (
         proj.path(proj.get("run", "sd")) if proj and proj.get("run", "sd") else "")
     if sd:
@@ -1045,6 +1048,8 @@ def main():
                    help="with --headless: save the last frame as a PNG")
     p.add_argument("--report", metavar="FILE",
                    help="with --headless: save what happened, as JSON")
+    p.add_argument("--script", metavar="FILE",
+                   help="with --headless: what is pressed, and when (docs/GUIDE.md)")
     p.add_argument("--sd", help="for a .mdfw: folder standing in for the microSD card")
     p.add_argument("-O", "--option", action="append", metavar="KEY=VALUE",
                    help="for a .mdfw: an option of its own (repeatable)")

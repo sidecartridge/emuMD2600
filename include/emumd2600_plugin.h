@@ -76,7 +76,8 @@ typedef struct {
   uint8_t drive; /* the bits it drives: 0 = none, 0xFF = all */
 } emumd2600_answer_t;
 
-/* A variable of the firmware, for the report. */
+/* A variable of the firmware: a report shows it, and a run's script may write
+ * it, between bus calls. */
 typedef struct {
   const char *name;
   const volatile void *at;
