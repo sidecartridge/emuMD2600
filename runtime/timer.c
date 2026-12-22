@@ -10,8 +10,6 @@
  *              alarm pool is the same one list.
  */
 
-#include <pthread.h>
-
 #include "pico.h"
 #include "pico/time.h"
 #include "runtime.h"
@@ -35,36 +33,16 @@ static timer_slot_t s_timers[MAX_TIMERS];
 static alarm_id_t s_next_id = 1;
 static uint64_t s_next_due = UINT64_MAX; /* earliest due_us, for a quick no */
 
-/* Recursive: a callback may add or cancel timers. Held while a callback
- * runs, so once a cancel returns that timer's callback is not running. */
-static pthread_mutex_t s_lock MDFW_KEEP;
-static pthread_once_t s_lock_once MDFW_KEEP = PTHREAD_ONCE_INIT;
-
-static void init_lock(void) {
-  pthread_mutexattr_t a;
-  pthread_mutexattr_init(&a);
-  pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
-  pthread_mutex_init(&s_lock, &a);
-}
-
-static void lock(void) {
-  pthread_once(&s_lock_once, init_lock);
-  pthread_mutex_lock(&s_lock);
-}
-
-static void unlock(void) { pthread_mutex_unlock(&s_lock); }
-
 static void update_next_due(void) {
   uint64_t next = UINT64_MAX;
   for (int i = 0; i < MAX_TIMERS; i++) {
     if (s_timers[i].id && s_timers[i].due_us < next) next = s_timers[i].due_us;
   }
-  __atomic_store_n(&s_next_due, next, __ATOMIC_RELEASE);
+  s_next_due = next;
 }
 
 static alarm_id_t add(uint64_t due_us, alarm_callback_t alarm, repeating_timer_t *rt,
                       void *user_data) {
-  lock();
   alarm_id_t id = -1;
   for (int i = 0; i < MAX_TIMERS; i++) {
     if (!s_timers[i].id) {
@@ -75,14 +53,12 @@ static alarm_id_t add(uint64_t due_us, alarm_callback_t alarm, repeating_timer_t
     }
   }
   update_next_due();
-  unlock();
   if (id < 0) mdfw_log("no timers left (%d in use)", MAX_TIMERS);
   return id;
 }
 
 static bool cancel(alarm_id_t id) {
   bool found = false;
-  lock();
   for (int i = 0; i < MAX_TIMERS; i++) {
     if (s_timers[i].id == id) {
       s_timers[i].id = 0;
@@ -90,7 +66,6 @@ static bool cancel(alarm_id_t id) {
     }
   }
   update_next_due();
-  unlock();
   return found;
 }
 
@@ -172,8 +147,7 @@ bool cancel_repeating_timer(repeating_timer_t *timer) {
  * only moves on between calls, so a repeating timer whose callback is
  * slow is not a problem here as it would be on the RP2040. */
 void mdfw_runtime_run_timers(uint64_t now_us) {
-  if (now_us < __atomic_load_n(&s_next_due, __ATOMIC_ACQUIRE)) return;
-  lock();
+  if (now_us < s_next_due) return;
   for (int i = 0; i < MAX_TIMERS; i++) {
     timer_slot_t t = s_timers[i];
     if (!t.id || t.due_us > now_us) continue;
@@ -205,12 +179,11 @@ void mdfw_runtime_run_timers(uint64_t now_us) {
     }
   }
   update_next_due();
-  unlock();
 }
 
+uint64_t mdfw_runtime_timers_next(void) { return s_next_due; }
+
 void mdfw_runtime_timers_reset(void) {
-  lock();
   memset(s_timers, 0, sizeof(s_timers));
   update_next_due();
-  unlock();
 }

@@ -30,7 +30,7 @@ extern "C" {
 #endif
 
 /* Bumped on any incompatible change to what follows. */
-#define EMUMD2600_PLUGIN_ABI 1
+#define EMUMD2600_PLUGIN_ABI 2
 
 /* The symbol every plugin exports: const emumd2600_plugin_t *emumd2600_plugin_v1(void) */
 #define EMUMD2600_PLUGIN_ENTRY "emumd2600_plugin_v1"
@@ -76,6 +76,13 @@ typedef struct {
   uint8_t drive; /* the bits it drives: 0 = none, 0xFF = all */
 } emumd2600_answer_t;
 
+/* A variable of the firmware, for the report. */
+typedef struct {
+  const char *name;
+  const volatile void *at;
+  uint32_t size; /* bytes */
+} emumd2600_variable_t;
+
 /* What the plugin gives the emulator. */
 typedef struct {
   uint32_t abi;        /* EMUMD2600_PLUGIN_ABI */
@@ -93,9 +100,9 @@ typedef struct {
   /* A bus cycle. */
   emumd2600_answer_t (*bus)(const emumd2600_cycle_t *c);
 
-  /* Where a variable of the firmware is, by the name its project gives it.
-   * Returns 0 if there is no such name. NULL if the plugin has none. */
-  int (*variable)(const char *name, void **at, uint32_t *size);
+  /* The variables a report shows, ended by one with no name. To be read
+   * between bus calls. NULL if the plugin has none. */
+  const emumd2600_variable_t *variables;
 } emumd2600_plugin_t;
 
 typedef const emumd2600_plugin_t *(*emumd2600_plugin_entry_t)(void);

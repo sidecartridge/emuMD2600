@@ -1,8 +1,7 @@
 /* Copyright (C) 2026 Neil Rackett
  * SPDX-License-Identifier: GPL-3.0-or-later */
-/* Host stand-in for pico/time.h: emulated time (mdfw_time_us). Sleeping
- * on the emulator's thread moves emulated time on; on the firmware's own
- * threads (mdfw_app.main, core 1) it waits for the emulator to get there. */
+/* Host stand-in for pico/time.h: emulated time (mdfw_time_us). A sleep
+ * waits for the 6507 to get there. */
 #ifndef MDFW_SHIM_PICO_TIME_H
 #define MDFW_SHIM_PICO_TIME_H
 #include "pico.h"
@@ -30,7 +29,7 @@ static inline int64_t absolute_time_diff_us(absolute_time_t from,
                                             absolute_time_t to) {
   return (int64_t)(to - from);
 }
-static inline bool time_reached(absolute_time_t t) { return time_us_64() >= t; }
+bool time_reached(absolute_time_t t);
 #define at_the_end_of_time ((absolute_time_t)UINT64_MAX)
 #define nil_time ((absolute_time_t)0)
 void sleep_us(uint64_t us);

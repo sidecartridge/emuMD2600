@@ -12,57 +12,38 @@
  *              would do it in an interrupt.
  */
 
-#include <pthread.h>
 
 #include "pico/async_context_poll.h"
 #include "pico/async_context_threadsafe_background.h"
 #include "runtime.h"
+#include "turns.h"
 #include "wifi.h"
 
 /* ------------------------------------------------------------------ */
 /* The lock                                                             */
 /* ------------------------------------------------------------------ */
 
-static pthread_mutex_t s_lock MDFW_KEEP;
-static pthread_once_t s_lock_once MDFW_KEEP = PTHREAD_ONCE_INIT;
-static __thread unsigned s_depth;
-static __thread int s_cancel_state;
+/* Whoever has it may wait inside, so the others wait their turn for it. */
+static int s_owner = -1; /* mdfw_turn_self() */
+static unsigned s_depth;
 
-static void lock_init(void) {
-  pthread_mutexattr_t attr;
-  pthread_mutexattr_init(&attr);
-  pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-  pthread_mutex_init(&s_lock, &attr);
-  pthread_mutexattr_destroy(&attr);
-}
-
-/* A firmware thread stopped at power-off while it held the lock would
- * keep it for good, so it is not stopped until it lets go. */
-void mdfw_wifi_lock(void) {
-  int state;
-  pthread_once(&s_lock_once, lock_init);
-  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &state);
-  pthread_mutex_lock(&s_lock);
-  if (s_depth++ == 0) s_cancel_state = state;
+static bool lock_free(void *arg) {
+  (void)arg;
+  return s_depth == 0;
 }
 
 bool mdfw_wifi_trylock(void) {
-  int state;
-  pthread_once(&s_lock_once, lock_init);
-  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &state);
-  if (pthread_mutex_trylock(&s_lock) != 0) {
-    pthread_setcancelstate(state, NULL);
-    return false;
-  }
-  if (s_depth++ == 0) s_cancel_state = state;
+  if (s_depth && s_owner != mdfw_turn_self()) return false;
+  s_owner = mdfw_turn_self();
+  s_depth++;
   return true;
 }
 
-void mdfw_wifi_unlock(void) {
-  const bool last = --s_depth == 0;
-  pthread_mutex_unlock(&s_lock);
-  if (last) pthread_setcancelstate(s_cancel_state, NULL);
+void mdfw_wifi_lock(void) {
+  while (!mdfw_wifi_trylock()) mdfw_wait(lock_free, NULL, MDFW_NEVER);
 }
+
+void mdfw_wifi_unlock(void) { s_depth--; }
 
 void async_context_acquire_lock_blocking(async_context_t *context) {
   (void)context;
@@ -276,11 +257,8 @@ void async_context_wait_until(async_context_t *c, absolute_time_t until) {
 }
 
 void async_context_wait_for_work_until(async_context_t *c, absolute_time_t until) {
-  const bool own = mdfw_runtime_own_thread();
   const unsigned done = __atomic_load_n(&s_work_done, __ATOMIC_ACQUIRE);
   for (;;) {
-    /* Where a firmware thread is stopped at power-off. */
-    if (own) pthread_testcancel();
     mdfw_wifi_lock();
     const bool ready = (c->flags & ASYNC_CONTEXT_FLAG_POLLED)
                            ? work_ready(c)
@@ -292,12 +270,9 @@ void async_context_wait_for_work_until(async_context_t *c, absolute_time_t until
     if (net < next) next = net;
     mdfw_wifi_unlock();
     if (ready || time_reached(next)) return;
-    if (!own) {
-      /* The emulator's thread: move emulated time on, as sleeping does. */
-      sleep_until(next);
-    } else {
-      mdfw_net_wait(1000);
-    }
+    /* The network is looked at again each millisecond. */
+    const absolute_time_t soon = mdfw_time_us() + 1000u;
+    sleep_until(next < soon ? next : soon);
   }
 }
 

@@ -351,29 +351,6 @@ bool mdfw_net_ready(void) {
   return poll(s_fds, (nfds_t)s_nfds, 0) > 0 && wanted(s_fds, s_nfds);
 }
 
-/* Without the lock: other threads carry on meanwhile. */
-void mdfw_net_wait(unsigned us) {
-  struct pollfd fds[MAX_FDS];
-  int n = 0;
-  const int64_t until = real_us() + us;
-  mdfw_wifi_lock();
-  if (s_slirp) {
-    uint32_t timeout = UINT32_MAX;
-    s_nfds = 0;
-    fill_fds(&timeout);
-    for (int i = 0; i < s_nfds; i++) {
-      if (s_fds[i].events) fds[n++] = s_fds[i];
-    }
-  }
-  mdfw_wifi_unlock();
-  if (n && poll(fds, (nfds_t)n, (int)((us + 999) / 1000)) > 0 && wanted(fds, n)) return;
-  const int64_t left = until - real_us();
-  if (left > 0) {
-    const struct timespec ts = {0, (long)left * 1000L};
-    nanosleep(&ts, NULL);
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /* Pacing (the emulator's thread, once a frame)                         */
 /* ------------------------------------------------------------------ */

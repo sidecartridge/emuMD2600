@@ -36,9 +36,7 @@ typedef struct {
   int (*init)(void);
 
   /* One pass of the firmware's main loop. Return true if it did some work;
-   * the runtime then calls it again (until it returns false). Runs on the
-   * emulator's thread, which it has to give back, so a main loop that
-   * blocks (waiting for the ST's VBL, say) goes in `main` instead. */
+   * the runtime then calls it again (until it returns false). */
   bool (*poll)(void);
 
   /* Optional: after every poll that did work (for test hooks, dumps). */
@@ -48,12 +46,9 @@ typedef struct {
   void (*shutdown)(void);
 
   /* Optional, for a firmware whose main() never returns: the rest of
-   * main() after init. It runs as core 0 on a thread of its own,
-   * alongside the emulator, from power-on until power-off, when it is
-   * stopped at its next wait (a sleep, FIFO, tight_loop_contents() or an
-   * empty ROM3 ring). There, sleeping waits for emulated time to pass
-   * rather than moving it on. poll, if also given, still runs on the
-   * emulator's thread. */
+   * main() after init. All of them are core 0, on a thread that takes turns
+   * with the 6507 (runtime/turns.h). poll, if also given, then runs as an
+   * interrupt would, and cannot wait. */
   void (*main)(void);
 } mdfw_app_t;
 
@@ -93,8 +88,8 @@ bool mdfw_rom3_peek(uint32_t *cursor, uint16_t *sample);
 /* ------------------------------------------------------------------ */
 
 /* The RP's 2 MB flash, mapped at XIP_BASE. Erased (0xFF) at the first
- * power-on, kept across cold resets, and loaded from / saved to a file
- * with --md-option flash=<file>. flash_range_erase/program (Pico SDK)
+ * power-on, kept across cold resets, loaded from a file with
+ * -O flash=<file>, and saved to it with -O flash_save=1. flash_range_erase/program (Pico SDK)
  * work on it with the real alignment rules. */
 #define MDFW_FLASH_BYTES (2u * 1024u * 1024u)
 extern uint8_t mdfw_flash[MDFW_FLASH_BYTES];
@@ -117,9 +112,13 @@ void mdfw_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* The same, only with --md-verbose (what DPRINTF maps to). */
 void mdfw_debug(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
-/* Emulated microseconds since power-on of the emulator. sleep_ms() and
- * friends move this on, so a firmware waiting on the clock gets there. */
+/* Emulated microseconds since the board was powered on: the 6507's cycles. */
 uint64_t mdfw_time_us(void);
+
+/* The firmware's variables a run reports, which mdfw makes from mdfw.ini's
+ * [variables]: a list of tables, ended by NULL. */
+#include "emumd2600_plugin.h"
+extern const emumd2600_variable_t *const mdfw_variable_tables[];
 
 #ifdef __cplusplus
 }

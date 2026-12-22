@@ -29,7 +29,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "emumd_plugin.h"
+#include "emumd2600_plugin.h"
 
 static int s_fails;
 #define CHECK(c)                                                   \
@@ -146,16 +146,24 @@ static void start_server(void) {
 
 /* ---- the emulator's side --------------------------------------------- */
 
-static const emumd_plugin_t *s_plugin;
-static uint64_t s_now = 1000;
+static const emumd2600_plugin_t *s_plugin;
+static uint64_t s_cycle;
 static int s_verbose;
 
 static void host_log(const char *line) {
   if (s_verbose) fprintf(stderr, "%s\n", line);
 }
 
-/* What the ST would read: ROM4 words, high byte first. */
-static uint16_t rom4_word(uint32_t offset) { return s_plugin->rom4_read(offset, s_now); }
+static void host_end_run(int code, const char *why) {
+  fprintf(stderr, "FAIL the firmware ended the run: %d, %s\n", code, why);
+  s_fails++;
+}
+
+/* What the firmware put in ROM4: words, high byte first. The only variable of
+ * the example's mdfw.ini has them. */
+static uint16_t rom4_word(uint32_t offset) {
+  return ((const volatile uint16_t *)s_plugin->variables[0].at)[(offset - DEMO_STATUS) / 2];
+}
 
 static void rom4_text(uint32_t offset, char *out, size_t len) {
   size_t i = 0;
@@ -171,8 +179,9 @@ static void rom4_text(uint32_t offset, char *out, size_t len) {
 /* A frame of emulated time, and a little real time for the network. */
 static void frame(void) {
   const struct timespec ms = {0, 1000000};
-  s_now += 20000;
-  s_plugin->tick(s_now);
+  s_cycle += 1182298 / 50;
+  const emumd2600_cycle_t c = {s_cycle, 0x80, 0, 0};
+  s_plugin->bus(&c);
   nanosleep(&ms, NULL);
 }
 
@@ -229,14 +238,15 @@ static int free_port(void) {
  * forwarded port, the device's own page); the answer, or "". */
 static uint16_t run(const char *options, char *status, char *answer, size_t len,
                     int forwarded, char *page) {
-  static emumd_host_t host;
-  host = (emumd_host_t){EMUMD_PLUGIN_ABI, "/tmp", options, s_verbose, host_log};
+  static emumd2600_host_t host;
+  host = (emumd2600_host_t){.abi = EMUMD2600_PLUGIN_ABI, .sd_dir = "/tmp", .options = options,
+                            .verbose = s_verbose, .clock_hz = 1182298, .seed = 1,
+                            .log = host_log, .end_run = host_end_run};
   status[0] = answer[0] = 0;
-  CHECK(s_plugin->power_on(&host, s_now) == 0);
+  CHECK(s_plugin->power_on(&host, s_cycle) == 0);
   const uint16_t joined = wait_word(DEMO_STATUS);
   rom4_text(DEMO_STATUS_TEXT, status, len);
   if (joined == 1) {
-    s_plugin->rom3_read(DEMO_FETCH, s_now);
     if (wait_word(DEMO_ANSWERS)) rom4_text(DEMO_ANSWER_TEXT, answer, len);
     if (forwarded) fetch_from_device(forwarded, page, len);
   }
@@ -255,9 +265,9 @@ int main(int argc, char **argv) {
     fprintf(stderr, "%s\n", dlerror());
     return 1;
   }
-  const emumd_plugin_entry_t entry = (emumd_plugin_entry_t)dlsym(lib, EMUMD_PLUGIN_ENTRY);
+  const emumd2600_plugin_entry_t entry = (emumd2600_plugin_entry_t)dlsym(lib, EMUMD2600_PLUGIN_ENTRY);
   s_plugin = entry ? entry() : NULL;
-  if (!s_plugin || s_plugin->abi != EMUMD_PLUGIN_ABI) {
+  if (!s_plugin || s_plugin->abi != EMUMD2600_PLUGIN_ABI) {
     fprintf(stderr, "%s: not a .mdfw\n", argv[1]);
     return 1;
   }

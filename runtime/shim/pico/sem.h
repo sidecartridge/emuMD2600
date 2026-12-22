@@ -11,7 +11,6 @@
 extern "C" {
 #endif
 typedef struct {
-  void *impl;
   volatile int16_t permits;
   int16_t max_permits;
 } semaphore_t;

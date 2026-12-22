@@ -122,6 +122,12 @@ static emumd2600_answer_t bus(const emumd2600_cycle_t *c) {
 }
 
 __attribute__((visibility("default"))) const emumd2600_plugin_t *emumd2600_plugin_v1(void) {
+  static uint8_t one = 0xFE;
+  static uint32_t four = 0x12345678;
+  static uint8_t some[] = {1, 2, 3};
+  static const emumd2600_variable_t variables[] = {
+      {"one", &one, 1}, {"four", &four, 4}, {"next", &next, 8}, {"some", some, 3},
+      {NULL, NULL, 0}};
   static const emumd2600_plugin_t plugin = {
       .abi = PROBE_ABI,
       .name = "Probe",
@@ -129,6 +135,7 @@ __attribute__((visibility("default"))) const emumd2600_plugin_t *emumd2600_plugi
       .power_on = power_on,
       .power_off = power_off,
       .bus = bus,
+      .variables = variables,
   };
   return &plugin;
 }

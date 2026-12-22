@@ -24,6 +24,7 @@ import configparser
 import ctypes
 import glob
 import hashlib
+import json
 import os
 import platform
 import re
@@ -125,6 +126,18 @@ class Project:
         self.includes = [self.path(p) for p in self.lines("compile", "include")]
         self.defines = self.lines("compile", "defines")
         self.cflags = shlex.split(self.get("compile", "cflags") or "-O2")
+        # The board's header, which the Pico SDK would include everywhere.
+        self.board = self.path(self.get("compile", "board")) if self.get("compile", "board") else None
+        if self.board and not os.path.isfile(self.board):
+            fail("%s: no board header %s" % (os.path.basename(self.ini), self.board))
+        self.variables = {}  # source -> C expressions
+        for line in self.lines("variables", "report"):
+            where, _, expr = (p.strip() for p in line.partition(":"))
+            src = self.path(where)
+            if not expr or src not in self.sources:
+                fail("%s: [variables] %r: SOURCE.c: EXPRESSION, a source of this firmware"
+                     % (os.path.basename(self.ini), line))
+            self.variables.setdefault(src, []).append(expr)
         self.cxxflags = shlex.split(self.get("compile", "cxxflags"))
         self.ldflags = shlex.split(self.get("compile", "ldflags") or "")
         # [wifi]: the Pico W's Wi-Fi, through this computer's network.
@@ -214,6 +227,9 @@ def compile_flags(proj):
         flags.append("-I" + inc)
     if proj.template:
         flags += ["-include", os.path.join(RUNTIME, "template", "shim", "emumd_template.h")]
+    if proj.board:
+        flags += ["-Dpico_board_cmake_set(...)=", "-Dpico_board_cmake_set_default(...)=",
+                  "-include", proj.board]
     flags.append('-DMDFW_NAME="%s"' % proj.name.replace('"', '\\"'))
     if proj.version:
         flags.append('-DMDFW_VERSION="%s"' % proj.version.replace('"', '\\"'))
@@ -356,9 +372,41 @@ def out_of_date(obj, src):
     return False
 
 
+def write_if_changed(path, text):
+    if not os.path.exists(path) or open(path).read() != text:
+        with open(path, "w") as f:
+            f.write(text)
+
+
+def variable_sources(proj):
+    """[variables]: each source that has some is compiled through a file that
+    adds the table of them after it, where even its static ones are in sight.
+    Returns {source: file to compile in its place} and the list of tables."""
+    folder = os.path.join(proj.build_dir, "variables")
+    os.makedirs(folder, exist_ok=True)
+    instead = {}
+    for n, (src, exprs) in enumerate(sorted(proj.variables.items())):
+        rows = "".join("    {%s, &(%s), sizeof(%s)},\n" % (json.dumps(e), e, e) for e in exprs)
+        instead[src] = os.path.join(folder, "%d-%s" % (n, os.path.basename(src)))
+        write_if_changed(instead[src], (
+            "/* Made by mdfw from mdfw.ini's [variables]. */\n#include %s\n"
+            "#include \"mdfw.h\"\n"
+            "const emumd2600_variable_t mdfw_variables_%d[] = {\n%s    {0, 0, 0}};\n")
+            % (json.dumps(src), n, rows))
+    tables = os.path.join(folder, "tables.c")
+    names = ["mdfw_variables_%d" % n for n in range(len(instead))]
+    write_if_changed(tables, (
+        "/* Made by mdfw from mdfw.ini's [variables]. */\n#include \"mdfw.h\"\n%s"
+        "const emumd2600_variable_t *const mdfw_variable_tables[] = {%s0};\n")
+        % ("".join("extern const emumd2600_variable_t %s[];\n" % n for n in names),
+           "".join(n + ", " for n in names)))
+    return instead, tables
+
+
 def build(proj, verbose=False, jobs=None, clean=False):
     runtime_srcs = sorted(glob.glob(os.path.join(RUNTIME, "*.c")))
-    srcs = proj.sources + runtime_srcs
+    instead, tables = variable_sources(proj)
+    srcs = [instead.get(s, s) for s in proj.sources] + [tables] + runtime_srcs
     if not proj.sources:
         fail("%s lists no sources" % os.path.basename(proj.ini))
     # Wi-Fi: the runtime's chip, lwIP, and libslirp for the network (only
@@ -467,7 +515,7 @@ class _Plugin(ctypes.Structure):
 def describe(path):
     """(abi, name, version) of a .mdfw, or raise."""
     lib = ctypes.CDLL(os.path.abspath(path), mode=getattr(ctypes, "RTLD_LOCAL", 0))
-    entry = lib.emumd_plugin_v1
+    entry = lib.emumd2600_plugin_v1
     entry.restype = ctypes.POINTER(_Plugin)
     p = entry().contents
     return p.abi, p.name.decode(errors="replace"), (p.version or b"").decode(errors="replace")
@@ -508,6 +556,14 @@ defines =
 ;   RELEASE_VERSION="emu"
 cflags = -O2
 ; cxxflags =           ; C++ only (.cpp and .cc sources)
+; board =              ; the board's header, included in every file
+
+; What a run's report shows of the firmware: C expressions, each after the
+; source where it can be seen.
+; [variables]
+; report =
+;   src/main.c: frames
+;   src/main.c: state.lives
 
 ; The Pico W's Wi-Fi, through this computer's network (needs libslirp).
 ; Your lwipopts.h has to be in an include folder above.

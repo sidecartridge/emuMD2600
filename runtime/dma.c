@@ -10,8 +10,6 @@
 
 #include "hardware/dma.h"
 
-#include <pthread.h>
-
 #include "runtime.h"
 
 static dma_hw_t s_dma_hw;
@@ -25,33 +23,26 @@ static struct {
 } s_ch[NUM_DMA_CHANNELS];
 
 static uint32_t s_claimed;
-static pthread_mutex_t s_claim_lock MDFW_KEEP = PTHREAD_MUTEX_INITIALIZER;
 
 int dma_claim_unused_channel(bool required) {
   if (!required) return -1; /* the caller has another way: take it */
   int found = -1;
-  pthread_mutex_lock(&s_claim_lock);
   for (uint i = 0; i < NUM_DMA_CHANNELS && found < 0; i++) {
     if (!(s_claimed & (1u << i))) {
       s_claimed |= 1u << i;
       found = (int)i;
     }
   }
-  pthread_mutex_unlock(&s_claim_lock);
   if (found < 0) panic("no DMA channel free");
   return found;
 }
 
 void dma_channel_claim(uint channel) {
-  pthread_mutex_lock(&s_claim_lock);
   s_claimed |= 1u << channel;
-  pthread_mutex_unlock(&s_claim_lock);
 }
 
 void dma_channel_unclaim(uint channel) {
-  pthread_mutex_lock(&s_claim_lock);
   s_claimed &= ~(1u << channel);
-  pthread_mutex_unlock(&s_claim_lock);
 }
 
 bool dma_channel_is_claimed(uint channel) { return (s_claimed >> channel) & 1u; }

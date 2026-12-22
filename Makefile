@@ -10,6 +10,7 @@
 #   make           build the example firmware (examples/hello)
 #   make test      the runtime's self-test, Bluetooth's and the reboot test
 #   make test-run  mdfw run with no window: plain ROMs, and the bus of a .mdfw
+#   make test-private  private-firmware's firmware and its test ROMs, in Stella
 #   make test-bluetooth  Bluetooth's alone (scripted controllers)
 #   make test-reboot     fresh RAM at a reboot, in a .mdfw as loaded
 #   make test-wifi Wi-Fi's, with examples/wifi (needs libslirp)
@@ -18,18 +19,22 @@
 MDFW := tools/mdfw
 CC ?= cc
 TEST_CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
-	-Iruntime/shim -Iinclude -Iruntime
+	-Iruntime/shim -Iinclude -Iruntime -Itests
 
 .PHONY: all example check check-linux test test-run test-bluetooth test-reboot \
-	test-wifi stella clean
+	test-wifi test-private stella clean
 all: example
 
-check: test example test-run
+check: test example test-run test-private
 	@echo "check: everything passes"
 
 test-run:
 	python3 tests/run_test.py
 	python3 tests/plugin_test.py
+
+# Skipped without private-firmware's checkout or the Atari 2600 toolkit.
+test-private:
+	python3 tests/private-firmware/private_test.py
 
 # The sources are read from here and copied, so nothing is built in them.
 # Stella is kept in a volume, so only the first time is long. STELLA_GIT may
@@ -44,25 +49,32 @@ check-linux:
 example:
 	$(MDFW) build -f examples/hello/mdfw.ini
 
+build/turns_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
+		include/*.h tests/console.h tests/turns_test.c
+	@mkdir -p build
+	$(CC) $(TEST_CFLAGS) runtime/*.c tests/turns_test.c -lpthread -o $@
+
 build/runtime_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
-		include/*.h tests/runtime_test.c
+		include/*.h tests/console.h tests/runtime_test.c
 	@mkdir -p build
 	$(CC) $(TEST_CFLAGS) runtime/*.c tests/runtime_test.c -lpthread -o $@
 
 build/main_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
-		include/*.h tests/main_test.c
+		include/*.h tests/console.h tests/main_test.c
 	@mkdir -p build
 	$(CC) $(TEST_CFLAGS) runtime/*.c tests/main_test.c -lpthread -o $@
 
 build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
 		runtime/bluepad32/*.c runtime/bluepad32/shim/*.h runtime/bluepad32/shim/*/*.h \
-		include/*.h tests/bluepad32_test.c
+		include/*.h tests/console.h tests/bluepad32_test.c
 	@mkdir -p build
 	$(CC) $(TEST_CFLAGS) -Iruntime/bluepad32/shim runtime/*.c runtime/bluepad32/*.c \
 		tests/bluepad32_test.c -lpthread -o $@
 
-test: build/runtime_test build/main_test build/bluepad32_test test-reboot
+# turns_test stuck waits 10 s for a core that never stops: beside the others.
+test: build/turns_test build/runtime_test build/main_test build/bluepad32_test test-reboot
 	rm -rf build/test-sd build/test-pads
+	build/turns_test stuck & stuck=$$!; build/turns_test && wait $$stuck
 	build/runtime_test build/test-sd
 	build/main_test
 	build/bluepad32_test build/test-pads
@@ -79,11 +91,11 @@ test-reboot: build/reboot_test
 	$(MDFW) build -f tests/reboot/mdfw.ini
 	build/reboot_test tests/reboot/build/reboot.mdfw
 
-build/reboot_test: tests/reboot_test.c include/emumd_plugin.h
+build/reboot_test: tests/reboot_test.c include/emumd2600_plugin.h
 	@mkdir -p build
 	$(CC) -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Iinclude $< -ldl -o $@
 
-build/wifi_test: tests/wifi_test.c include/emumd_plugin.h
+build/wifi_test: tests/wifi_test.c include/emumd2600_plugin.h
 	@mkdir -p build
 	$(CC) -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Iinclude $< -lpthread -ldl -o $@
 
