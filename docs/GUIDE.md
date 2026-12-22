@@ -36,7 +36,10 @@ tools/mdfw run --tv pal --headless --frames 600 --screenshot last.png tests/rom/
 
 `--tv` is required, here or as `tv = pal` in `[run]` of the `mdfw.ini` in the
 current folder: Stella guesses the standard by running the ROM first and
-then resetting it, which a board on the bus would notice.
+then resetting it, which a board on the bus would notice. A PAL ROM with
+`--tv ntsc` shows a rolling picture, and Stella cuts its frames short: the
+report's `lines` go 310, 53, 261 and again, 624 for two frames of 312. So compare
+such a run with the ROM's own in the same standard, not with 312.
 
 `--headless` opens no window and no sound device, does not follow real time,
 ignores your Stella settings and uses a fixed random seed, so the same run
@@ -220,8 +223,12 @@ time. `runtime/turns.h` has the rules.
   run ends after 10 seconds.
 - The bus engine is a model of `romemul.h`'s functions (`runtime/engine.c`).
   A loop that reads the pins through `sio_hw` is not run: its core stops there,
-  and the log says so. The wait for a hand-over is one of those. Core 1's loop
-  that hears the command channel is not: see below.
+  and the log says so. Core 1's loop that hears the command channel is modelled
+  (see below), and so is the wait for a hand-over: a firmware's own
+  `handover_waitTrigger()` gives way to `runtime/handover.c`, if the folder of its
+  `handover.h` is in `mdfw.ini`'s `include`. One cycle at the address that
+  `HANDOVER_TRIGGER_ADDR` names ends it: how long the address holds is not
+  modelled.
 
 ### The board
 

@@ -392,9 +392,10 @@ def build(proj, verbose=False, jobs=None, clean=False):
     os.makedirs(proj.build_dir, exist_ok=True)
 
     # Rebuild everything when the flags change, or when the headers appear that
-    # runtime/banks.c, channel.c and modelled.h look for.
+    # runtime/banks.c, channel.c, handover.c and modelled.h look for.
     seen = ["%s/%s" % (f[2:], h) for f in flags if f.startswith("-I")
-            for h in ("banks.h", "romemul.h", "channel.h") if os.path.exists(os.path.join(f[2:], h))]
+            for h in ("banks.h", "romemul.h", "channel.h", "handover.h")
+            if os.path.exists(os.path.join(f[2:], h))]
     stamp = os.path.join(proj.build_dir, "flags")
     digest = hashlib.sha1(" ".join(compiler() + compiler(True) + flags + proj.cxxflags
                                    + net_cflags + net_libs + seen).encode()).hexdigest()

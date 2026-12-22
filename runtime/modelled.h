@@ -26,3 +26,18 @@ extern "C" {
 }
 #endif
 #endif
+
+#if __has_include("handover.h") && __has_include("romemul.h")
+#include <stdbool.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include "handover.h"
+#ifdef HANDOVER_TRIGGER_ADDR /* as tests/handover/handover.h, not another one */
+#pragma weak handover_waitTrigger
+#endif
+#ifdef __cplusplus
+}
+#endif
+#endif
