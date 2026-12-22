@@ -101,7 +101,7 @@ These options are the runtime's:
 | `settings=0` | do not make Booster's settings |
 | `select=MS[+HOLD],...` | press SELECT at MS milliseconds from power-on, for HOLD (200); the same for `up=` and `down=`. `select=0+1000` holds it from power-on |
 | `contention=count` | count the writes to an address the board drives (`mdfw.contentions`), instead of ending the run at the first |
-| `every_cycle=1` | wake a core that waits at every cycle, for a test: slow. The 6507 sees the same if the firmware's loops use the bus, a watcher, a FIFO, a lock or `time_reached()` |
+| `every_cycle=1` | wake a core that waits at every cycle, for a test: slow. The 6507 sees the same if the firmware's loops use the bus, a watcher, a FIFO, a lock, the command channel or `time_reached()` |
 
 Stella's saved states, time machine and format changes are off with a `.mdfw`:
 its program cannot go back, and it was told the format at power-on. Reloading
@@ -117,14 +117,15 @@ says whether the firmware does the right thing, and never whether it does it in
 time. `runtime/turns.h` has the rules.
 
 - A loop that finds nothing looks again up to 64 cycles later. The bus, a
-  watcher, a FIFO, a lock or the time `time_reached()` asks about wakes it at
-  once; a plain variable that the other core changes, or the clock read as a
+  watcher, a FIFO, a lock, a byte of the command channel or the time
+  `time_reached()` asks about wakes it at once; a plain variable that the other core changes, or the clock read as a
   number, does not.
 - A loop on a plain variable needs `tight_loop_contents()` in it; without it the
   run ends after 10 seconds.
 - The bus engine is a model of `romemul.h`'s functions (`runtime/engine.c`).
   A loop that reads the pins through `sio_hw` is not run: its core stops there,
-  and the log says so. The wait for a hand-over is one of those.
+  and the log says so. The wait for a hand-over is one of those. Core 1's loop
+  that hears the command channel is not: see below.
 
 ### The board
 
@@ -216,9 +217,13 @@ report =
 
 - **What runs.** The firmware's `channel_captureStay()`, its parser, its commands
   and its answers. Core 1's loop round the capture is the runtime's.
+- **The folder of `channel.h`** goes in `mdfw.ini`'s `include`, even if the
+  firmware finds it another way. So does that of `banks.h`.
+- **Core 1's own loop** becomes the capture at its first read of the pins through
+  `sio_hw`, and the log says so. Whatever else that loop does is not run.
 - **A stay on the pages is one byte**, the first address of it, taken in its first
-  cycle. Core 0 has its turn at once, so an answer that takes it no wait is there
-  in the 6507's next cycle.
+  cycle. Core 0 has its turn at once if it is going round its loop, not if it
+  sleeps, so an answer can be there in the 6507's next cycle.
 - **While core 1 is in a page work** it hears nothing. A stay that outlasts the
   work is taken when it ends.
 - **F0's loop** does not hear the channel, and the log says so.

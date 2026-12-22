@@ -46,6 +46,7 @@ bool mdfw_engine_switched(void);
 /* banks.c's part of a cycle, and of a reset. */
 void mdfw_banks_cycle(uint16_t addr);
 void mdfw_banks_reset(void);
+bool mdfw_banks_working(void); /* core 1 is in a page work */
 
 /* The command channel's capture (channel.c). On core 1: is there a byte to
  * take, and take it. */
@@ -56,7 +57,7 @@ void mdfw_channel_take(void);
 /* What the firmware's capture reads while it takes one; false: not it. */
 bool mdfw_channel_pins(uint32_t *pins);
 bool mdfw_channel_counter(uint32_t *cycles);
-/* What core 1's own loop is here. Returns if there is no channel. */
+/* What core 1's own loop is here. Returns if this is not one. */
 void mdfw_channel_loop(void);
 
 /* What the port's pins have (pins.c). */

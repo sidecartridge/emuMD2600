@@ -24,6 +24,8 @@
 
 #if defined(VCSROM_CHANNEL) && (VCSROM_CHANNEL != 0) && __has_include("channel.h")
 #include "channel.h"
+#elif defined(VCSROM_CHANNEL) && (VCSROM_CHANNEL != 0)
+#error "VCSROM_CHANNEL is set: add the folder of the firmware's channel.h to mdfw.ini's include"
 #endif
 
 #ifdef CHANNEL_PAGE_MASK /* private-firmware's, not another channel.h */
@@ -70,7 +72,8 @@ bool mdfw_channel_counter(uint32_t *cycles) {
 }
 
 void mdfw_channel_loop(void) {
-  if (mdfw_turn_self() != 1) return;
+  if (mdfw_turn_self() != 1 || mdfw_banks_working()) return;
+  mdfw_log("core 1 reads the pins' registers itself: from here on it is the command channel's capture");
   for (;;) {
     mdfw_wait(waiting, NULL, MDFW_NEVER);
     mdfw_channel_take();

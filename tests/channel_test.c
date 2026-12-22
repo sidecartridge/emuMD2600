@@ -12,6 +12,7 @@
 
 #include "banks.h"
 #include "channel.h"
+#include "hardware/structs/m33.h"
 #include "hardware/structs/sio.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
@@ -22,7 +23,14 @@ static const BankScheme *s_scheme; /* NULL: core 1's own loop */
 static volatile uint32_t s_answers;
 static volatile bool s_reset, s_core0_reads;
 
-static void slow_work(void) { sleep_us(100); }
+static volatile bool s_work_reads;
+static volatile uint32_t s_work_took;
+static void slow_work(void) {
+  const uint32_t from = m33_hw->dwt_cyccnt;
+  sleep_us(100);
+  s_work_took = m33_hw->dwt_cyccnt - from;
+  if (s_work_reads) (void)sio_hw->gpio_in;
+}
 
 /* Core 0 answers each byte in the ROM, having looked for it in a variable. */
 static void app_main(void) {
@@ -55,7 +63,7 @@ static const BankScheme F0 = {.name = "F0", .banks = 16, .first = 0xFF0, .groupB
 
 static void start(const BankScheme *scheme, const char *options) {
   s_scheme = scheme;
-  s_reset = s_core0_reads = false;
+  s_reset = s_core0_reads = s_work_reads = false;
   s_answers = channel_count = channel_short = 0;
   memset((void *)&vcsromBanks, 0, sizeof(vcsromBanks));
   memset((void *)&vcsromPageWork, 0, sizeof(vcsromPageWork));
@@ -130,6 +138,29 @@ static void check_banks(void) {
   CHECK(vcsromPageWork.calls == 2 && channel_count == 1);
   stop();
 
+  /* The first of two switches that wait, a byte, and then the second. */
+  start(&F4, "");
+  console_cycle(0x1D01, 0, 0);
+  console_cycle(0x1FF4, 0, 0);
+  console_cycle(0x80, 0, 0);
+  console_cycle(0x1FF5, 0, 0);
+  console_cycle(0x80, 0, 0);
+  console_cycle(0x1FF4, 0, 0);
+  for (int i = 0; i < 130; i++) console_cycle(0x1D05, 0, 0);
+  CHECK(vcsromBanks.switches == 3 && vcsromPageWork.calls == 1);
+  CHECK(channel_count == 2 && channel_bytes[1] == 0xD05);
+  CHECK(s_work_took > 14746 && s_work_took < 15300); /* the counter goes on after a byte */
+  stop();
+
+  /* A work that reads the pins stops core 1, and the log says so. */
+  start(&F4, "");
+  s_work_reads = true;
+  console_cycle(0x1FF4, 0, 0);
+  for (int i = 0; i < 130; i++) console_cycle(0x80, 0, 0);
+  console_cycle(0x1D05, 0, 0);
+  CHECK(channel_count == 0 && logged("that loop is modelled, not run"));
+  stop();
+
   /* The power goes with a byte not taken: it is no byte of the next start. */
   start(&F4, "");
   console_cycle(0x1FF4, 0, 0);
@@ -149,6 +180,7 @@ static void check_banks(void) {
 
 static void check_core1(const BankScheme *scheme) {
   start(scheme, "");
+  CHECK(scheme || logged("it is the command channel's capture"));
   s_reset = true;
   for (int i = 0; i < 100; i++) console_cycle(0x80, 0, 0);
   CHECK(!s_reset);
