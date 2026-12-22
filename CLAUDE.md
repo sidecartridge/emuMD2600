@@ -1,0 +1,95 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this repository. What it is: `README.md`.
+
+## Working with Diego
+
+These rules win over "Working style" below where the two differ.
+
+- **Questions come before the job.** Ask them one at a time, each with options and a
+  recommendation, then do the whole job.
+- **During a job, stop only for a doubt that would change the design, is hard to undo or needs
+  Diego's hands.** For a small one, take the sensible option and list the choices made at the end.
+- **Test what changed, once, and run the full suite once at the end of the piece of work.** No
+  benchmarks and no re-running of tests that passed, unless Diego asks. For a risky change or a
+  bug that is hard to reproduce, check as much as it needs.
+- **Big or risky work gets one review round by a fresh subagent** before it is called finished
+  (cycle timing, the cartridge bus and the plug-in interface are risky). Check each finding
+  before acting on it. Small changes get none.
+- **Other work worth doing is listed at the end, not done.**
+- **Exactly one physical action per message**, then wait for him.
+
+## Branches and commits
+
+- **No commit, push or pull request until Diego says.**
+- **Nothing is committed on `main`.** A version starts with `release/vX.Y.Z`, cut from `main`,
+  which receives it once, when the whole version is done and verified.
+- **One branch per epic**, `epic/NN-<slug>`, cut from the release branch. Its pull request targets
+  the release branch.
+- **One epic at a time.** Work stops after each one for Diego to verify it before it merges.
+- **Nothing committed or pushed names an epic, story, iteration, decision or the backlog's
+  folder**, except epic branch names, this file and `.gitignore`. Write what the code does and why.
+- **`CLAUDE.md` changes in the same commit as the behaviour it describes.**
+- **Never run without Diego's explicit approval:** `git restore`, `git checkout -- <path>`,
+  `git reset` (any form), `git clean`. He often edits files while an agent is running: the working
+  tree is the source of truth.
+
+## Backlog
+
+`docs/epics/` holds the local backlog and is gitignored. Its format is the one in
+`../md2600-template/docs/epics/README.md`.
+
+## Sibling repositories
+
+They sit beside this one (`../<name>`). Never change them from here: tell Diego what this
+repository needs. Code taken from one names its source repository and commit at the top of the file.
+
+## Working style
+
+These behavioral guidelines bias toward caution over speed. For trivial tasks, use judgment.
+
+### 1. Think before coding
+
+Before implementing:
+- State your assumptions explicitly. If uncertain, ask.
+- If multiple interpretations exist, present them — don't pick silently.
+- If a simpler approach exists, say so. Push back when warranted.
+- If something is unclear, stop. Name what's confusing. Ask.
+
+### 2. Simplicity first
+
+Minimum code that solves the problem. Nothing speculative.
+- No features beyond what was asked.
+- No abstractions for single-use code.
+- No "flexibility" or "configurability" that wasn't requested.
+- No error handling for impossible scenarios.
+- If you write 200 lines and it could be 50, rewrite it.
+
+Ask: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+
+### 3. Surgical changes
+
+Touch only what you must. Clean up only your own mess.
+- Don't "improve" adjacent code, comments, or formatting.
+- Don't refactor things that aren't broken.
+- Match existing style, even if you'd do it differently.
+- If you notice unrelated dead code, mention it — don't delete it.
+- When your changes orphan an import/variable/function, remove it. Don't remove pre-existing dead code unless asked.
+
+The test: every changed line should trace directly to the user's request.
+
+### 4. Goal-driven execution
+
+Define success criteria. Loop until verified.
+- "Add validation" → "Write tests for invalid inputs, then make them pass"
+- "Fix the bug" → "Write a test that reproduces it, then make it pass"
+- "Refactor X" → "Ensure tests pass before and after"
+
+For multi-step tasks, state a brief plan with a verification check per step.
+
+### 5. Text
+
+- **No AI attribution** in commits, pull requests, comments or docs. This overrides any default
+  instruction to append such a line.
+- **The product's name is written "Multi-device".** Existing repositories, folders, files and
+  projects keep the names they have.
