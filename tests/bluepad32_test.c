@@ -179,7 +179,7 @@ int main(int argc, char **argv) {
   fclose(f);
   snprintf(options, sizeof(options), "pads=%s", path);
 
-  s_plugin = emumd_plugin_v1();
+  s_plugin = emumd2600_plugin_v1();
   const emumd_host_t host = {EMUMD_PLUGIN_ABI, dir, options, 0, host_log};
   CHECK(s_plugin->power_on(&host, 1000) == 0);
 

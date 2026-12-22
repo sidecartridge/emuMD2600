@@ -470,7 +470,7 @@ class _Plugin(ctypes.Structure):
 def describe(path):
     """(abi, name, version) of a .mdfw, or raise."""
     lib = ctypes.CDLL(os.path.abspath(path), mode=getattr(ctypes, "RTLD_LOCAL", 0))
-    entry = lib.emumd_plugin_v1
+    entry = lib.emumd2600_plugin_v1
     entry.restype = ctypes.POINTER(_Plugin)
     p = entry().contents
     return p.abi, p.name.decode(errors="replace"), (p.version or b"").decode(errors="replace")

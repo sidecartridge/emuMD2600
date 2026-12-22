@@ -57,3 +57,8 @@ dkms.conf
 # Local backlog (iterations, epics, stories, tasks): never committed.
 # Scoped to this folder on purpose: the rest of docs/ is tracked.
 docs/epics/
+
+# What mdfw and make build
+build/
+__pycache__/
+.DS_Store

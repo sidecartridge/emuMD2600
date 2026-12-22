@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: runtime.c
- * Description: The plugin side of EmuMD: the emumd_plugin_v1 entry
+ * Description: The plugin side of EmuMD: the emumd2600_plugin_v1 entry
  *              point (emumd_plugin.h) wrapped around a firmware's
  *              mdfw_app (mdfw.h). Holds the ROM4 window and the ROM3
  *              capture ring, and runs the firmware's main loop whenever
@@ -444,7 +444,7 @@ static void reboot_now(void) {
   power_on(host, s_host_us, false);
 }
 
-__attribute__((visibility("default"))) const emumd_plugin_t *emumd_plugin_v1(
+__attribute__((visibility("default"))) const emumd_plugin_t *emumd2600_plugin_v1(
     void) {
   static emumd_plugin_t plugin = {
       .abi = EMUMD_PLUGIN_ABI,
