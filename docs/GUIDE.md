@@ -75,7 +75,8 @@ from `$80`, and what the board said if it ended the run.
 A `.mdfw` is the cartridge: a library that Stella asks for its answer on every
 bus cycle of the 6507, through `include/emumd2600_plugin.h`. `mdfw build` makes
 it from the firmware's C and a `mdfw.ini`, which `mdfw init` starts with every
-key explained. So far it runs firmwares that serve 4 KB.
+key explained. It runs firmwares that serve 4 KB, or banks of
+4 KB (see Bank switching).
 
 `examples/hello` is a whole one: a firmware with its `main()`, and the 2600
 program it serves.
@@ -146,6 +147,51 @@ it serves, for up to 2 seconds, and then the 6507 starts.
 the console, so a program that is still reading the cartridge runs wild, as it
 would there. The example leaves the cartridge first, and
 `examples/hello/mdfw-fails.ini` builds one that comes back too soon.
+
+### Bank switching
+
+A firmware with private-firmware's `banks.h` and `romemul.h` lists its
+`banks.c` in `mdfw.ini` as it is, and gives the same definitions as its own
+build:
+
+```ini
+[sources]
+files =
+    glue.c
+    ../rp/src/banks.c
+
+[compile]
+defines = VCSROM_MASK=1
+
+[variables]
+report =
+    glue.c: vcsromBanks.switches
+    glue.c: vcsromBanks.current
+    glue.c: vcsromBanks.strays
+```
+
+- **What runs.** The firmware's own scheme says which reads switch and to which
+  bank, and its own banks in memory are served. Its `banks_start()` and
+  `banks_setPageWork()` are replaced by the runtime's, because their loops only
+  work on real pins. So a pass here says nothing about those loops or their
+  timing.
+- **Schemes.** F8, F6, F4, EF, DF, BF, JANE and F0. `banks_start()` returns
+  false for the others (RAM on the cartridge, slices, hotspots with A12 low, FE,
+  DPC+), and the log says why.
+- **The command channel is not modelled.** With `VCSROM_CHANNEL` the banks switch,
+  but nothing the 6507 sends arrives, and the log says so.
+- **The switch** is in time for the hotspot's own read: without the mask the 6507
+  gets the new bank's byte there, as on the board.
+- **The drive mask.** With `VCSROM_MASK` an entry has the byte in bits 0-7 and
+  the pins that are driven in bits 8-15. The pins that are not keep what the bus
+  had, and a write to such an address is no contention.
+- **The page work** is called at each switch to bank 0. Hotspots read while it
+  runs are served when it ends, up to four of each group of hotspots and the
+  first group's first. `vcsromPageWork.late` counts the runs that ended with one
+  waiting.
+- **Alignment** is checked only to 4 KB, all that a computer guarantees. With the
+  mask the board needs 8 KB, so a bank that `romemul_start()` accepts here may be
+  refused there.
 
 ### The report
 

@@ -48,6 +48,9 @@ These rules win over "Working style" below where the two differ.
   clock. `tests/turns_test.c` has a check for each rule.
 - `runtime/pins.c`, `flash.c` and `ram.c` stand in for the 2600 board's own parts, and
   `tests/board_test.c` has a check for each. What outlives a reboot is marked `MDFW_KEEP`.
+- `runtime/banks.c` stands in for a firmware's `banks_start()`, whose own copy gives way because
+  `tools/mdfw` includes `runtime/modelled.h` first in each of its sources. `tests/banks_test.c`,
+  built with and without the drive mask, has a check for each rule.
 - `tests/private-firmware/` and `tests/md2600-template/` run those repositories' firmware at a commit.
   Keep them apart from the rest: they may not become public.
 - The code comes from EmuMD and still has parts for the Atari ST. Keep Neil Rackett's notices.

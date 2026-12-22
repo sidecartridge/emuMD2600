@@ -384,6 +384,13 @@ static void hash(uint64_t v) { s_served = (s_served ^ v) * 0x100000001B3u; }
 /* The answer outlives a callback that leaves (leave()). */
 static emumd2600_answer_t s_answer MDFW_KEEP;
 
+/* The cycle's answer, and what the pins have with it. */
+static void answer(const emumd2600_cycle_t *c) {
+  s_answer = mdfw_engine_answer();
+  const uint8_t drive = c->write ? 0 : s_answer.drive;
+  mdfw_engine_set_data((s_answer.data & drive) | (c->data & (uint8_t)~drive));
+}
+
 static emumd2600_answer_t cycles_until(const emumd2600_cycle_t *c) {
   /* In a WSYNC the 6507 stops with its next read already on the port, for all
    * the cycles until this one; the firmware runs in them. */
@@ -391,14 +398,17 @@ static emumd2600_answer_t cycles_until(const emumd2600_cycle_t *c) {
     reboot_if_asked();
     mdfw_turns_set_cycle(mdfw_cycle() + 1u);
     mdfw_engine_cycle(c->addr);
-    /* The byte is taken before what the cores do in this cycle. */
-    const emumd2600_answer_t now = mdfw_engine_answer();
-    if (now.drive) mdfw_engine_set_data(now.data);
+    mdfw_engine_switched();
+    /* The byte is taken before what the cores do in this cycle, but for a
+     * switch to another bank. */
     if (mdfw_cycle() == last) {
-      s_answer = now;
-      if (c->write || !now.drive) mdfw_engine_set_data(c->data);
+      answer(c);
+    } else {
+      const emumd2600_answer_t now = mdfw_engine_answer();
+      if (now.drive == 0xFF) mdfw_engine_set_data(now.data);
     }
     mdfw_turns_run();
+    if (mdfw_engine_switched() && mdfw_cycle() == last) answer(c);
     background();
   }
   if (c->write && c->addr >= 0x1000 && s_answer.drive) contention(c->addr);
@@ -412,9 +422,9 @@ static emumd2600_answer_t plugin_bus(const emumd2600_cycle_t *c) {
     s_answer = (emumd2600_answer_t){0, 0};
     /* After a callback's reboot the rest of the cycles are still to run. */
     if (_setjmp(s_leave) == 0 || !s_ended) {
-      const emumd2600_answer_t answer = cycles_until(c);
+      const emumd2600_answer_t a = cycles_until(c);
       s_can_leave = false;
-      return answer;
+      return a;
     }
     s_can_leave = false;
   }

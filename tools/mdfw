@@ -433,14 +433,21 @@ def build(proj, verbose=False, jobs=None, clean=False):
     flags = compile_flags(proj)
     os.makedirs(proj.build_dir, exist_ok=True)
 
-    # Rebuild everything when the flags change.
+    # Rebuild everything when the flags change, or when the headers appear that
+    # runtime/banks.c and modelled.h look for.
+    seen = ["%s/%s" % (f[2:], h) for f in flags if f.startswith("-I")
+            for h in ("banks.h", "romemul.h") if os.path.exists(os.path.join(f[2:], h))]
     stamp = os.path.join(proj.build_dir, "flags")
     digest = hashlib.sha1(" ".join(compiler() + compiler(True) + flags + proj.cxxflags
-                                   + net_cflags + net_libs).encode()).hexdigest()
+                                   + net_cflags + net_libs + seen).encode()).hexdigest()
     old = open(stamp).read() if os.path.exists(stamp) else ""
     force = clean or old != digest
     if force and os.path.exists(stamp):
         os.remove(stamp)  # until these flags have built everything
+
+    # A firmware's own bus loops give way to the runtime's model of them.
+    firmware = set(instead.get(s, s) for s in proj.sources)
+    modelled = ["-include", os.path.join(RUNTIME, "modelled.h")]
 
     work = []
     for src in srcs:
@@ -453,6 +460,7 @@ def build(proj, verbose=False, jobs=None, clean=False):
         os.makedirs(os.path.dirname(obj), exist_ok=True)
         cmd = (compiler(is_cxx(src)) + std_flags(proj, src) + flags
                + (net_cflags if src == net_c else [])
+               + (modelled if src in firmware else [])
                + ["-MMD", "-MP", "-c", src, "-o", obj])
         r = subprocess.run(cmd, capture_output=True, text=True)
         return src, cmd, r
