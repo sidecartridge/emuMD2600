@@ -115,6 +115,14 @@ def check_unwritable(tmp):
     assert "could not write the recording" in said, said
 
 
+def check_not_started(tmp):
+    script, avi = os.path.join(tmp, "bad.txt"), os.path.join(tmp, "bad.avi")
+    with open(script, "w") as f:
+        f.write("not a frame\n")
+    record("pal", avi, "--script", script, status=3)
+    assert not os.path.exists(avi), "a film of nothing"
+
+
 def stop(tmp, name, sig, *args, env=None):
     """Stop a run, once its film grows, and return (its film, what it said)."""
     avi = os.path.join(tmp, name + ".avi")
@@ -154,6 +162,7 @@ CHECKS = [
     ("a film, NTSC", check_film("ntsc")),
     ("the same film twice", check_twice),
     ("a film that cannot be written", check_unwritable),
+    ("no film of a run that does not start", check_not_started),
     ("a run that is told to quit", check_quit),
     ("a run with a window", check_window),
 ]

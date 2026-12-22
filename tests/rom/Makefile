@@ -1,7 +1,8 @@
 # Assembles the test ROMs with DASM. The built ROMs are committed, so this is
 # needed only after changing one: make DASM="vcs2600 dasm" uses the Atari 2600
-# toolkit's container.
+# toolkit's container, at this version.
 DASM ?= dasm
+export VCS2600_IMAGE_TAG := 1.0.0
 
 all: bars-pal.bin bars-ntsc.bin bus.bin inputs.bin film-pal.bin film-ntsc.bin
 

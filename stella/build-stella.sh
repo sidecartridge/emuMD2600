@@ -25,7 +25,7 @@ CACHE=${EMUMD2600_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/emumd2600}
 # once it is public.
 STELLA_GIT=${STELLA_GIT:-git@github.com:sidecartridge/stella.git}
 # The fork's emumd2600 branch, as this version of emuMD2600 was made for.
-STELLA_COMMIT=${STELLA_COMMIT:-5411f9d2861fb8c7d1ed9cec11aa5fbb8c0bec3d}
+STELLA_COMMIT=${STELLA_COMMIT:-9654f2c9102e2c2c7bf796fcf8c55362c4b2da5d}
 # Where mdfw looks for it too (STELLA_SRC in tools/mdfw).
 SRC=${1:-$CACHE/stella-forks/${STELLA_COMMIT:0:12}}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
@@ -66,7 +66,8 @@ fi
 # Stella's configure and make build inside its own folder.
 cd "$SRC"
 # (its make refuses a configuration older than the configure script)
-[ config.mak -nt configure ] || ./configure >&2
+# -O2 is its default only while CXXFLAGS and CPPFLAGS are both empty
+[ config.mak -nt configure ] || CXXFLAGS="-O2 ${CXXFLAGS:-}" ./configure >&2
 make -j"$JOBS" >&2
 
 # What it was built from, for mdfw run to compare.

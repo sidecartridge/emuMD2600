@@ -90,8 +90,16 @@ def check_cores(tmp):
 
 def check_builds_and_runs(tmp):
     """With no file named, mdfw.ini's firmware is built and run."""
-    v, said = run(tmp, "built", app=None, cwd=PARTS)
-    assert v["s_runs"] == 0 and "parts.mdfw" in said, said
+    here = os.path.join(tmp, "project")
+    os.makedirs(here)
+    with open(os.path.join(PARTS, "mdfw.ini")) as f:
+        ini = f.read()
+    ini = ini.replace("../..", os.path.join(HERE, "..")).replace(
+        "    parts.c", "    " + os.path.join(PARTS, "parts.c"))
+    with open(os.path.join(here, "mdfw.ini"), "w") as f:
+        f.write(ini)
+    v, said = run(tmp, "built", app=None, cwd=here)
+    assert v["s_runs"] == 0 and os.path.exists(os.path.join(here, "build", "parts.mdfw")), said
 
 
 class Server(http.server.BaseHTTPRequestHandler):

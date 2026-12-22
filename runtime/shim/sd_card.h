@@ -1,4 +1,5 @@
-/* Copyright (C) 2026 GOODDATA LABS SL
+/* Copyright (C) 2026 Neil Rackett
+ * Copyright (C) 2026 GOODDATA LABS SL
  * SPDX-License-Identifier: GPL-3.0-or-later */
 /* The card driver's (carlk3's no-OS-FatFS-SD-SDIO-SPI-RPi-Pico) sd_card.h:
  * there is no driver, as the card is FatFs on a folder (ff.h). What code

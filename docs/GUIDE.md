@@ -71,9 +71,11 @@ status and why the run ended, the scanlines of each frame (the first one is
 short: the ROM had not started its picture), the console's 128 bytes of RAM
 from `$80`, and what the board said if it ended the run.
 
-`--record FILE.avi`, with a window or without one, films the run: every frame as
-a PNG and the TIA's sound, both exact, in an AVI that ends at 2 GB. `ffmpeg` and
-the players made with it read it; QuickTime does not, so to share one:
+`--record FILE.avi`, with a window or without one, films the run in an AVI:
+each frame as a PNG that loses nothing, and the TIA's sound, centred on zero as
+Stella plays it. With a window, a frame that Stella had no time to draw is a copy
+of the next. A film ends at 2 GB, or when a reload changes the size of the
+picture. `ffmpeg` and the players made with it read it; to share one:
 `ffmpeg -i FILE.avi -pix_fmt yuv420p film.mp4`. Each frame lasts the same: a
 program whose frames differ in length plays with their average. A film whose run
 crashed or had a `--timeout` is unfinished.
@@ -197,9 +199,10 @@ would there. The example leaves the cartridge first, and
 
 It is FatFs (`ff.h`) on the folder of `--sd`, or of `sd` in `mdfw.ini`'s `[run]`:
 names ignore case, and what the firmware writes is there afterwards. Without a
-folder, mounting gives `FR_NOT_READY`. There is no driver below FatFs: leave
-`hw_config.c` out of `[sources]`, and if the firmware has the template's
-`sdcard.h`, list `runtime/template/sdcard.c` in place of its `sdcard.c`.
+folder the first use of the card, or a mount at once, gives `FR_NOT_READY`. There
+is no driver below FatFs: leave `hw_config.c` out of `[sources]`, and if the
+firmware has the template's `sdcard.h`, list `runtime/template/sdcard.c` in place
+of its `sdcard.c`.
 `hardware/spi.h`, `sd_card.h` and `sd_timeouts.h` have the names that other code
 uses, `sd_get_by_num()` finds no card driver, and a card's speed is not modelled.
 
