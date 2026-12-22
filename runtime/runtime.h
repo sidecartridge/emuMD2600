@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: runtime.h
- * Description: Internal calls between the EmuMD runtime's parts.
+ * Description: Internal calls between the runtime's parts.
  */
 #ifndef MDFW_RUNTIME_H
 #define MDFW_RUNTIME_H
@@ -11,8 +11,6 @@
 
 #include <stdbool.h>
 
-/* memory.c: ROM4 (the first MDFW_ROM4_WORDS), then ROM3's 64 KB. */
-extern uint16_t mdfw_rom_in_ram[2 * 0x8000];
 
 void mdfw_runtime_reboot(uint32_t delay_ms);
 void mdfw_runtime_reboot_later(void);
@@ -34,7 +32,7 @@ void mdfw_runtime_timers_reset(void);
 void mdfw_runtime_random_seed(uint32_t seed);
 
 /* ram.c: the .mdfw's variables as they were before the first power-on,
- * put back at every power-on after it, as an RP2040 boots from cleared
+ * put back at every power-on after it, as an RP2350 boots from cleared
  * RAM. A variable marked MDFW_KEEP (after its name) is left as it is:
  * what survives on the real part, and the runtime's locks, clock and
  * whatever else has to outlive a reboot of the firmware. */

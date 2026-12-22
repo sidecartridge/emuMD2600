@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: wifi.h
- * Description: Calls between the parts of EmuMD's Wi-Fi: the async_context
+ * Description: Calls between the parts of emuMD2600's Wi-Fi: the async_context
  *              lock and work (async_context.c), the chip (cyw43.c) and
  *              the network on the far side of its radio (net.c), which is
  *              this computer's own, through libslirp: a virtual router

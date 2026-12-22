@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 Neil Rackett
  * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Host stand-in for pico/sem.h: counting semaphores between the firmware's
- * threads. Timeouts are in emulated time, as on the RP2040's timer. */
+ * threads. Timeouts are in emulated time, as on the RP2350's timer. */
 #ifndef MDFW_SHIM_PICO_SEM_H
 #define MDFW_SHIM_PICO_SEM_H
 #include "pico.h"

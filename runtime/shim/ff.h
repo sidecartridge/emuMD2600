@@ -5,7 +5,7 @@
  * File: ff.h
  * Description: Host stand-in for FatFs (ChaN's ff.h, as the SidecarTridge
  *              firmwares use it through no-OS-FatFS). The calls work on
- *              the folder given with --md-sd; paths ignore case, as on
+ *              the folder given with --sd; paths ignore case, as on
  *              FAT, and any "0:" drive prefix. Types, flags and result
  *              codes match FatFs R0.15 with long file names on.
  */

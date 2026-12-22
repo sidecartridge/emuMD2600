@@ -163,8 +163,7 @@ const char *mdfw_option(const char *key) {
   const size_t klen = strlen(key);
   const char *p = s_options;
   /* The last one given wins; a bare "key" means "1". They come one per
-   * line, or as Hatari keeps them (--md-option, hatari.cfg), separated by
-   * semicolons, so either ends one. */
+   * line, or separated by semicolons, so either ends one. */
   const char *found = NULL;
   size_t found_len = 0;
   while (*p) {
@@ -265,7 +264,6 @@ static void boot(const emumd2600_host_t *host, bool cold) {
   if (mdfw_runtime_ram_incomplete()) mdfw_runtime_fault("the firmware's variables could not all be saved");
   mdfw_engine_reset();
   mdfw_runtime_pins_power_on(cold);
-  memset(mdfw_rom_in_ram, 0, sizeof(mdfw_rom_in_ram));
   mdfw_runtime_watchdog_power_on(cold);
   mdfw_runtime_flash_power_on();
   mdfw_runtime_fatfs_reset();

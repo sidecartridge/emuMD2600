@@ -14,9 +14,8 @@ From EmuMD's tools/mdfw (github.com/neilrackett/emumd at b2d60ff).
   mdfw run [FILE]          run a ROM file or a .mdfw in Stella (docs/GUIDE.md);
                            with no FILE, build mdfw.ini's and run it
   mdfw info FILE.mdfw      say what a .mdfw is
-  mdfw cart IMAGE          turn a cartridge image into a C array
   mdfw stella              build emuMD2600's Stella
-  mdfw skill install       give coding agents the EmuMD skill
+  mdfw skill install       give coding agents the emuMD2600 skill
 """
 
 import argparse
@@ -39,8 +38,9 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 RUNTIME = os.path.join(ROOT, "runtime")
-PLUGIN_ABI = 1
-SKILL = os.path.join(ROOT, "skills", "emumd")
+with open(os.path.join(ROOT, "include", "emumd2600_plugin.h")) as f:
+    PLUGIN_ABI = int(re.search(r"^#define EMUMD2600_PLUGIN_ABI (\d+)", f.read(), re.M)[1])
+SKILL = os.path.join(ROOT, "skills", "emumd2600")
 REPO_URL = "https://github.com/sidecartridge/emuMD2600.git"
 
 # emuMD2600's Stella is built once per user, not inside each project (where
@@ -75,8 +75,6 @@ TIMED_OUT = 124
 # downloaded once.
 LWIP_VERSION = "2.2.1"
 LWIP_GIT = "https://github.com/lwip-tcpip/lwip.git"
-# template = sidecartridge: EmuMD stands in for these, so they are left out.
-TEMPLATE_HARDWARE = ("romemul.c", "commemul.c", "hw_config.c", "sdcard.c", "select.c")
 WIFI_ARCHES = {"poll": "PICO_CYW43_ARCH_POLL=1",
                "background": "PICO_CYW43_ARCH_THREADSAFE_BACKGROUND=1",
                "threadsafe_background": "PICO_CYW43_ARCH_THREADSAFE_BACKGROUND=1"}
@@ -104,25 +102,13 @@ class Project:
         self.cp = cp
         self.name = self.get("firmware", "name") or os.path.basename(self.dir)
         self.version = self.get("firmware", "version")
-        # template = sidecartridge: built on the SidecarTridge microfirmware
-        # template, whose own main() runs (runtime/template).
-        self.template = self.get("firmware", "template")
-        if self.template not in ("", "sidecartridge"):
-            fail("%s: [firmware] template = sidecartridge, or nothing"
-                 % os.path.basename(self.ini))
         self.uuid = self.get("firmware", "uuid") or self.read_text("uuid.txt")
-        if self.template:
-            self.version = self.version or self.read_text("version.txt")
-            if not self.uuid:
-                fail("%s: template = sidecartridge needs the app's UUID (uuid = ..., "
-                     "or a uuid.txt)" % os.path.basename(self.ini))
         slug = "".join(c if c.isalnum() or c in "-_." else "-" for c in self.name.lower())
         self.output = self.path(self.get("firmware", "output") or "build/%s.mdfw" % slug)
         self.build_dir = self.path(self.get("firmware", "build_dir") or "build/mdfw")
         self.sources = self.globs(self.lines("sources", "files"))
         excluded = set(self.globs(self.lines("sources", "exclude"), must_match=False))
-        self.sources = [s for s in self.sources if s not in excluded
-                        and not (self.template and os.path.basename(s) in TEMPLATE_HARDWARE)]
+        self.sources = [s for s in self.sources if s not in excluded]
         self.shims = [self.path(p) for p in self.lines("compile", "shims")]
         self.includes = [self.path(p) for p in self.lines("compile", "include")]
         self.defines = self.lines("compile", "defines")
@@ -201,14 +187,14 @@ def compiler(cxx=False):
 
 def compile_flags(proj):
     """Flags for both languages; std_flags() adds the language standard."""
-    # -fshort-enums: enums take the RP2040's sizes (arm-none-eabi's), so the
+    # -fshort-enums: enums take the RP2350's sizes (arm-none-eabi's), so the
     # structures a firmware keeps in flash or shared memory are laid out
-    # the same. -funsigned-char: plain char is unsigned on the RP2040, as
+    # the same. -funsigned-char: plain char is unsigned on the RP2350, as
     # on all ARM, and signed on x86 and on Apple's arm64, so a byte above
     # 127 in a char (a font's box-drawing glyph, say) would otherwise go
     # negative here and nowhere else.
     # No _FORTIFY_SOURCE (macOS and Ubuntu turn it on): firmware treats its
-    # linker symbols (`extern unsigned int __rom_in_ram_start__`) as the
+    # linker symbols (`extern unsigned int _config_flash_start`) as the
     # regions they start, which its checks would take for overflows.
     flags = ["-fPIC", "-fvisibility=hidden", "-fshort-enums", "-funsigned-char",
              "-g", "-Wall",
@@ -220,16 +206,13 @@ def compile_flags(proj):
     # the templates' debug.h, even where your include folders have their
     # hardware versions), then your include folders (one has your
     # lwipopts.h, for Wi-Fi), then lwIP's.
-    template_shim = [os.path.join(RUNTIME, "template", "shim")] if proj.template else []
     wifi_shim = [os.path.join(RUNTIME, "wifi", "shim")] if proj.wifi else []
     bt_shim = [os.path.join(RUNTIME, "bluepad32", "shim")] if proj.bluetooth else []
     lwip_inc = [os.path.join(proj.lwip_dir, "src", "include")] if proj.wifi else []
-    for inc in (proj.shims + [os.path.join(RUNTIME, "shim")] + template_shim + wifi_shim
+    for inc in (proj.shims + [os.path.join(RUNTIME, "shim")] + wifi_shim
                 + bt_shim + [os.path.join(ROOT, "include")] + proj.includes + lwip_inc
                 + [RUNTIME]):
         flags.append("-I" + inc)
-    if proj.template:
-        flags += ["-include", os.path.join(RUNTIME, "template", "shim", "emumd_template.h")]
     if proj.board:
         flags += ["-Dpico_board_cmake_set(...)=", "-Dpico_board_cmake_set_default(...)=",
                   "-include", proj.board]
@@ -253,33 +236,9 @@ def compile_flags(proj):
     if proj.bluetooth:
         # As a build that links pico_btstack_cyw43 has it.
         flags.append("-DCYW43_ENABLE_BLUETOOTH=1")
-    if proj.template:
-        flags += ["-D" + d for d in template_defines(proj)]
     for d in proj.defines:
         flags.append("-D" + d)
     return flags
-
-
-def template_defines(proj):
-    """What the template's CMakeLists.txt defines, unless mdfw.ini does."""
-    mine = {d.split("=", 1)[0] for d in proj.defines}
-    callbacks = False
-    for inc in proj.shims + proj.includes:
-        try:
-            with open(os.path.join(inc, "romemul.h")) as f:
-                callbacks = "IRQInterceptionCallback requestCallback" in f.read()
-            break
-        except OSError:
-            pass
-    defaults = [
-        'CURRENT_APP_UUID_KEY="%s"' % proj.uuid,
-        "RELEASE_VERSION=" + ("MDFW_VERSION" if proj.version else '"emumd"'),
-        'RELEASE_TYPE="emumd"', "RELEASE_DATE=__DATE__", 'LATEST_RELEASE_URL=""',
-        "_DEBUG=1", "DISPLAY_ATARIST", "BOARD_TYPE_PICO_W=1", "BOARD_TYPE_PICO=0",
-        "BOARD_TYPE_CUSTOM16MB=0", "PICO_FLASH_SPI_CLKDIV=2",
-        "PICO_FLASH_SIZE_BYTES=(2*1024*1024)",
-        "EMUMD_ROMEMUL_CALLBACKS=%d" % callbacks]
-    return [d for d in defaults if d.split("=", 1)[0] not in mine]
 
 
 def std_flags(proj, src):
@@ -423,8 +382,6 @@ def build(proj, verbose=False, jobs=None, clean=False):
     # net.c needs its headers).
     net_c = os.path.join(RUNTIME, "wifi", "net.c")
     net_cflags, net_libs = [], []
-    if proj.template:
-        srcs += sorted(glob.glob(os.path.join(RUNTIME, "template", "*.c")))
     if proj.wifi:
         proj.lwip_dir = lwip_source(proj)
         net_cflags, net_libs = slirp_flags()
@@ -482,11 +439,11 @@ def build(proj, verbose=False, jobs=None, clean=False):
     if failed:
         if wants_wifi and not proj.wifi:
             sys.stderr.write("\nmdfw: that looks like Wi-Fi code: add [wifi] to %s (see\n"
-                             "docs/EMUMD-GUIDE.md, Wi-Fi), or leave the network code out.\n"
+                             "docs/GUIDE.md, Wi-Fi), or leave the network code out.\n"
                              % os.path.basename(proj.ini))
         if wants_bluetooth and not proj.bluetooth:
             sys.stderr.write("\nmdfw: that looks like Bluepad32 code: add [bluetooth] (and [wifi])\n"
-                             "to %s (see docs/EMUMD-GUIDE.md, Bluetooth controllers), or leave\n"
+                             "to %s (see docs/GUIDE.md, Bluetooth controllers), or leave\n"
                              "the controller code out.\n" % os.path.basename(proj.ini))
         fail("compile failed")
     with open(stamp, "w") as f:
@@ -544,7 +501,7 @@ def describe(path):
 # ---------------------------------------------------------------------------
 
 INI_TEMPLATE = """\
-; mdfw.ini - how EmuMD builds this firmware for the host (mdfw build).
+; mdfw.ini - how emuMD2600 builds this firmware for the host (mdfw build).
 ; Paths are relative to this file; globs such as src/*.c are fine.
 
 [firmware]
@@ -564,7 +521,7 @@ exclude =
 
 [compile]
 ; Your own stand-ins for hardware-only headers (a constants.h with flash
-; addresses, say). Searched first, then EmuMD's own (Pico SDK,
+; addresses, say). Searched first, then emuMD2600's own (Pico SDK,
 ; FatFs, debug.h), then the include folders.
 shims =
 ;   emu/shim
@@ -602,57 +559,6 @@ cflags = -O2
 ; stella_args =
 """
 
-# For a firmware on the SidecarTridge microfirmware template (uuid.txt,
-# rp/src/main.c): its own main() runs, so there is no glue file.
-SIDECARTRIDGE_INI_TEMPLATE = """\
-; mdfw.ini - how EmuMD builds this firmware for the host (mdfw build).
-; Paths are relative to this file; globs such as src/*.c are fine.
-
-[firmware]
-name = {name}
-; output = build/{slug}.mdfw
-; Built on the SidecarTridge microfirmware template: its own main() runs,
-; with EmuMD standing in for the template's hardware (romemul.c,
-; commemul.c, select.c, hw_config.c and sdcard.c are left out) and the
-; Booster. The version and app UUID come from version.txt and uuid.txt.
-template = sidecartridge
-
-[sources]
-; The firmware, as rp/src/CMakeLists.txt lists it (and any libraries).
-files =
-    rp/src/*.c
-    rp/src/settings/settings.c
-exclude =
-
-[compile]
-; Your own stand-ins for hardware-only headers, searched first.
-shims =
-include =
-    rp/src
-    rp/src/include
-    rp/src/settings
-; What rp/src/CMakeLists.txt defines, besides the template's usual ones.
-defines =
-cflags = -O2
-{wifi}
-[run]
-tv = pal
-"""
-
-WIFI_INI_SECTION = """
-; The Pico W's Wi-Fi, through this computer's network (needs libslirp).
-[wifi]
-lwip = pico-sdk/lib/lwip
-; apps = http/http_client.c  ; lwIP apps you use, from its src/apps
-arch = {arch}
-"""
-
-BLUETOOTH_INI_SECTION = """
-; Bluetooth controllers, through Bluepad32: scripted pads in place of the
-; radio (mdfw run -O pads=pads.txt; see docs/EMUMD-GUIDE.md).
-[bluetooth]
-"""
-
 APP_TEMPLATE = """\
 /* mdfw_app.c - {name} as a .mdfw: its own main() runs. */
 #include "mdfw.h"
@@ -672,21 +578,7 @@ def cmd_init(args):
     ini = os.path.join(d, "mdfw.ini")
     app = os.path.join(d, "emu", "mdfw_app.c")
     fill = lambda t: t.replace("{name}", name).replace("{slug}", slug)
-    template = (os.path.isfile(os.path.join(d, "uuid.txt"))
-                and os.path.isfile(os.path.join(d, "rp", "src", "main.c")))
-    if template:
-        cmakelists = os.path.join(d, "rp", "src", "CMakeLists.txt")
-        arch = template_wifi_arch(cmakelists)
-        bluetooth = template_bluetooth(cmakelists)
-        if bluetooth and not arch:  # the controller is on the Wi-Fi chip
-            arch = "poll"
-        wifi = WIFI_INI_SECTION.replace("{arch}", arch) if arch else ""
-        if bluetooth:
-            wifi += BLUETOOTH_INI_SECTION
-        files = [(ini, fill(SIDECARTRIDGE_INI_TEMPLATE).replace("{wifi}", wifi))]
-        print("  a SidecarTridge template firmware: its own main() runs")
-    else:
-        files = [(ini, fill(INI_TEMPLATE)), (app, fill(APP_TEMPLATE))]
+    files = [(ini, fill(INI_TEMPLATE)), (app, fill(APP_TEMPLATE))]
     for path, text in files:
         if os.path.exists(path):
             print("  kept %s (already there)" % os.path.relpath(path))
@@ -696,9 +588,7 @@ def cmd_init(args):
             f.write(text)
         made.append(path)
         print("  made %s" % os.path.relpath(path))
-    if made and template:
-        print("Next: check mdfw.ini against rp/src/CMakeLists.txt, then: mdfw build")
-    elif made:
+    if made:
         print("Next: list your sources in mdfw.ini, then: mdfw build")
     root = git_root(d) or d
     if not (ROOT + os.sep).startswith(root + os.sep):
@@ -706,29 +596,6 @@ def cmd_init(args):
               "  git submodule add %s emu/emumd2600\n"
               "and then use emu/emumd2600/tools/mdfw." % (root, REPO_URL))
     print("For coding agents: mdfw skill install")
-
-
-def template_wifi_arch(cmakelists):
-    """poll or background, as the firmware links pico_cyw43_arch; or ""."""
-    try:
-        with open(cmakelists) as f:
-            lines = [l.split("#", 1)[0] for l in f]
-    except OSError:
-        return ""
-    text = " ".join(lines)
-    if "pico_cyw43_arch_lwip_threadsafe_background" in text:
-        return "background"
-    return "poll" if "pico_cyw43_arch_lwip_poll" in text else ""
-
-
-def template_bluetooth(cmakelists):
-    """Whether the firmware builds Bluepad32 (Bluetooth controllers)."""
-    try:
-        with open(cmakelists) as f:
-            lines = [l.split("#", 1)[0] for l in f]
-    except OSError:
-        return False
-    return "bluepad32" in " ".join(lines).lower()
 
 
 def git_root(path):
@@ -881,34 +748,7 @@ def cmd_info(args):
         fail("%s is not a .mdfw this computer can load (%s)" % (args.firmware, e))
     print("%s\n  name:      %s\n  version:   %s\n  interface: %d%s" % (
         args.firmware, name, version or "-", abi,
-        "" if abi == PLUGIN_ABI else " (this EmuMD speaks %d)" % PLUGIN_ABI))
-
-
-def cmd_cart(args):
-    """A cartridge image (raw bytes as the ST sees them) as a C array of ST
-    words, for mdfw_rom4_load()."""
-    data = open(args.image, "rb").read()
-    if len(data) > 0x10000:
-        fail("%s is %d bytes; ROM4 holds 65536" % (args.image, len(data)))
-    if len(data) % 2:
-        data += b"\0"
-    words = [(data[i] << 8) | data[i + 1] for i in range(0, len(data), 2)]
-    while words and words[-1] == 0:
-        words.pop()
-    name = args.name
-    out = ["/* %s as ST words (mdfw cart). */" % os.path.basename(args.image),
-           "#include <stdint.h>",
-           "static const uint16_t %s[] __attribute__((aligned(4))) = {" % name]
-    for i in range(0, len(words), 12):
-        out.append("    " + ", ".join("0x%04x" % w for w in words[i:i + 12]) + ",")
-    out += ["};", "static const unsigned %s_length = %d;" % (name, len(words)), ""]
-    text = "\n".join(out)
-    if args.output:
-        with open(args.output, "w") as f:
-            f.write(text)
-        print("  %s: %d words" % (args.output, len(words)))
-    else:
-        sys.stdout.write(text)
+        "" if abi == PLUGIN_ABI else " (this emuMD2600 speaks %d)" % PLUGIN_ABI))
 
 
 def cmd_skill(args):
@@ -922,7 +762,7 @@ def cmd_skill(args):
         start = os.path.abspath(args.dir)
         root = git_root(start) or start
         base = os.path.join(root, ".claude", "skills")
-    dest = os.path.join(base, "emumd")
+    dest = os.path.join(base, "emumd2600")
     if os.path.islink(dest):
         os.unlink(dest)
     elif os.path.exists(dest):
@@ -935,15 +775,15 @@ def cmd_skill(args):
         how = "copied"
     else:
         # Relative inside a project, so it works in every clone when
-        # EmuMD is a submodule; absolute for --user.
+        # emuMD2600 is a submodule; absolute for --user.
         target = SKILL if args.user else os.path.relpath(SKILL, base)
         os.symlink(target, dest)
         how = "linked"
     print("  %s %s -> %s" % (how, dest, SKILL))
     real_skill = os.path.realpath(SKILL)
     if root and not args.copy and not real_skill.startswith(root + os.sep):
-        print("  Note: EmuMD is outside this project, so other clones will not\n"
-              "  have the skill. Add EmuMD as a submodule, or use --copy.")
+        print("  Note: emuMD2600 is outside this project, so other clones will\n"
+              "  not have the skill. Add emuMD2600 as a submodule, or use --copy.")
 
 
 def folder_size(path):
@@ -1084,13 +924,7 @@ def main():
     p.add_argument("firmware")
     p.set_defaults(func=cmd_info)
 
-    p = sub.add_parser("cart", help="turn a cartridge image into a C array")
-    p.add_argument("image", help="raw cartridge image (bytes as the ST reads them)")
-    p.add_argument("-o", "--output", help="header to write (default: stdout)")
-    p.add_argument("-n", "--name", default="cart_image", help="array name")
-    p.set_defaults(func=cmd_cart)
-
-    p = sub.add_parser("skill", help="give coding agents the EmuMD skill")
+    p = sub.add_parser("skill", help="give coding agents the emuMD2600 skill")
     p.add_argument("action", choices=["install", "path"],
                    help="install it, or print where it is")
     p.add_argument("dir", nargs="?", default=".", help="project (default: here)")

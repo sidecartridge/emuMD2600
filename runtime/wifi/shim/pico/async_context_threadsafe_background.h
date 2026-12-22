@@ -5,7 +5,7 @@
  * File: pico/async_context_threadsafe_background.h
  * Description: An async_context whose work is done in the background:
  *              on the emulator's thread, as an interrupt would on the
- *              RP2040, and while a firmware thread waits for work
+ *              RP2350, and while a firmware thread waits for work
  *              (pico/async_context.h).
  */
 #ifndef MDFW_SHIM_PICO_ASYNC_CONTEXT_THREADSAFE_BACKGROUND_H

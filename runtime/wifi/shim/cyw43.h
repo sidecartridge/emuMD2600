@@ -6,7 +6,7 @@
  * Description: Host stand-in for the Pico W's Wi-Fi chip driver
  *              (runtime/wifi/cyw43.c): the same names and values, so
  *              firmware code builds unchanged, over lwIP and this
- *              computer's own network. Written for EmuMD; none of the
+ *              computer's own network. Written for emuMD2600; none of the
  *              chip's driver is used.
  */
 #ifndef MDFW_SHIM_CYW43_H

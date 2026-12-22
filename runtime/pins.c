@@ -11,7 +11,7 @@
  *
  * Options: select=MS[+HOLD][,MS[+HOLD]...], and the same for up= and down=:
  *          the button is held at MS milliseconds from power-on, for HOLD (200
- *          without one), as EmuMD's select=.
+ *          without one).
  */
 #include "engine.h"
 #include "hardware/gpio.h"

@@ -8,7 +8,7 @@
  *              which is also the network's. A polled context's work is
  *              done when the firmware polls it; a background one's while
  *              a firmware thread waits for work, and on the emulator's
- *              thread at every turn of the main loop, where the RP2040
+ *              thread at every turn of the main loop, where the RP2350
  *              would do it in an interrupt.
  */
 

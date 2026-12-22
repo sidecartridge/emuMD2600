@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: multicore.c
- * Description: The RP2040's second core as a host thread: launching it,
+ * Description: The RP2350's second core as a host thread: launching it,
  *              the two 8-deep inter-core FIFOs, the 32 spin locks,
  *              critical sections, mutexes, semaphores and SEV/WFE.
  *              All of them wait through turns.c, whose baton is what makes

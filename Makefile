@@ -15,10 +15,11 @@
 #   make test-hello  the example: its pictures, buttons, restart, and the build
 #                  that must fail
 #   make test-template  md2600-template's own app starts and serves
-#   make test-private  private-firmware's firmware and its test ROMs, in Stella
+#   make test-cart a cartridge with banks, a command channel and inputs
+#   make test-local  what tests/local has: firmwares that are not public
 #   make test-bluetooth  Bluetooth's alone (scripted controllers)
 #   make test-reboot     fresh RAM at a reboot, in a .mdfw as loaded
-#   make test-wifi Wi-Fi's, with examples/wifi (needs libslirp)
+#   make test-wifi the Wi-Fi example, against a web server here (needs libslirp)
 #   make clean
 
 MDFW := tools/mdfw
@@ -27,10 +28,10 @@ TEST_CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
 	-Iruntime/shim -Iinclude -Iruntime -Itests
 
 .PHONY: all example check check-linux test test-run test-bluetooth test-reboot \
-	test-wifi test-private test-hello test-parts test-template stella clean
+	test-wifi test-cart test-local test-hello test-parts test-template stella clean
 all: example
 
-check: test test-run test-hello test-parts test-private test-template
+check: test test-run test-hello test-cart test-parts test-wifi test-template test-local
 	@echo "check: everything passes"
 
 test-run:
@@ -50,9 +51,12 @@ test-parts:
 test-template:
 	python3 tests/md2600-template/template_test.py
 
-# Skipped without private-firmware's checkout or the Atari 2600 toolkit.
-test-private:
-	python3 tests/private-firmware/private_test.py
+test-cart:
+	python3 tests/cart_test.py
+
+# Nothing in a clone.
+test-local:
+	@for t in $(wildcard tests/local/*/*_test.py); do echo "python3 $$t"; python3 $$t || exit 1; done
 
 # The sources are read from here and copied, so nothing is built in them.
 # Stella is kept in a volume, so only the first time is long. STELLA_GIT may
@@ -132,9 +136,9 @@ test-bluetooth: build/bluepad32_test
 	rm -rf build/test-pads
 	build/bluepad32_test build/test-pads
 
-test-wifi: build/wifi_test
-	$(MDFW) build -f examples/wifi/mdfw.ini
-	build/wifi_test examples/wifi/build/wi-fi.mdfw
+# Skipped without libslirp.
+test-wifi:
+	python3 tests/wifi_test.py
 
 test-reboot: build/reboot_test
 	$(MDFW) build -f tests/reboot/mdfw.ini
@@ -144,14 +148,10 @@ build/reboot_test: tests/reboot_test.c include/emumd2600_plugin.h
 	@mkdir -p build
 	$(CC) -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Iinclude $< -ldl -o $@
 
-build/wifi_test: tests/wifi_test.c include/emumd2600_plugin.h
-	@mkdir -p build
-	$(CC) -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Iinclude $< -lpthread -ldl -o $@
-
 stella:
 	stella/build-stella.sh
 
 clean:
 	rm -rf build/runtime_test build/main_test build/board_test build/banks_test* \
-		build/banks_mask_test* build/channel_test build/bluepad32_test build/wifi_test \
+		build/banks_mask_test* build/channel_test build/bluepad32_test \
 		build/test-sd build/test-pads examples/*/build

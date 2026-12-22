@@ -28,7 +28,7 @@
 #error "VCSROM_CHANNEL is set: add the folder of the firmware's channel.h to mdfw.ini's include"
 #endif
 
-#ifdef CHANNEL_PAGE_MASK /* private-firmware's, not another channel.h */
+#ifdef CHANNEL_PAGE_MASK /* as tests/banks/channel.h, not another one */
 
 static uint32_t s_pins; /* A0-A11 and CE, as the firmware reads them */
 static bool s_on_page, s_taken;

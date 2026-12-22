@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * File: bluepad32_test.c
- * Description: Checks EmuMD's Bluepad32 with a platform of its own: the
+ * Description: Checks the runtime's Bluepad32 with a platform of its own: the
  *              pads script (and its errors), a pad's connected, ready
  *              and data callbacks in that order, slots and the index to
  *              instance round trip, state lines, the _safe calls waiting
@@ -125,7 +125,7 @@ static struct uni_platform s_platform = {
 /* ---- the script --------------------------------------------------------- */
 
 static const char SCRIPT[] =
-    "# EmuMD bluepad32_test\n"
+    "# bluepad32_test\n"
     "\n"
     "0 0 connect Test Pad One   # a name with spaces\n"
     "0 1 connect\n"
@@ -323,7 +323,7 @@ int main(int argc, char **argv) {
   CHECK(console_on("") == 0);
   uni_platform_set_custom(&s_platform);
   CHECK(uni_init(0, NULL) == 0);
-  CHECK(logged("Bluepad32: no pads (--md-option pads=FILE scripts some)"));
+  CHECK(logged("Bluepad32: no pads (-O pads=FILE scripts some)"));
   s_diary[0] = 0;
   poll_at(mdfw_time_us() + 1000);
   CHECK(!strcmp(s_diary, "complete "));

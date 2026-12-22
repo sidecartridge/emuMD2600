@@ -10,7 +10,7 @@
  *              computer's network (net.c). The firmware's own lwIP runs
  *              on top, as on the Pico W, under cyw43_arch's async_context.
  *
- *              --md-option wifi=badauth, nonet or fail makes joining fail
+ *              -O wifi=badauth, nonet or fail makes joining fail
  *              that way (wifi=off: no networks at all), wifi_join_ms= is
  *              how long joining takes (250), wifi_rssi= the signal (-45).
  */
@@ -92,7 +92,7 @@ void sys_arch_unprotect(sys_prot_t pval) { (void)pval; }
 /* The network interfaces                                               */
 /* ------------------------------------------------------------------ */
 
-/* --md-option wifi= */
+/* -O wifi= */
 static int join_outcome(void) {
   const char *how = mdfw_option("wifi");
   if (!how || !strcmp(how, "on")) return CYW43_LINK_JOIN;
@@ -221,7 +221,7 @@ static void finish_join(void) {
     set_link(true);
     mdfw_log("Wi-Fi: joined \"%s\" (this computer's network)", s_ssid);
   } else if (s_join != s_join_logged) {
-    mdfw_log("Wi-Fi: could not join \"%s\" (--md-option wifi=%s)", s_ssid,
+    mdfw_log("Wi-Fi: could not join \"%s\" (-O wifi=%s)", s_ssid,
              mdfw_option("wifi"));
   }
   s_join_logged = s_join;
@@ -229,7 +229,7 @@ static void finish_join(void) {
 
 static void finish_scan(void) {
   s_scan_active = false;
-  const char *ssid = s_ssid[0] ? s_ssid : "EmuMD";
+  const char *ssid = s_ssid[0] ? s_ssid : "emuMD2600";
   if (!s_scan_cb || join_outcome() == CYW43_LINK_NONET) return;
   if (s_scan_ssid[0] && strcmp(s_scan_ssid, ssid)) return;
   cyw43_ev_scan_result_t r;
@@ -297,7 +297,7 @@ int cyw43_arch_init_with_country(uint32_t country) {
   const char *how = mdfw_option("wifi");
   if (how && strcmp(how, "on") && strcmp(how, "off") && strcmp(how, "nonet") &&
       strcmp(how, "badauth") && strcmp(how, "fail")) {
-    mdfw_log("Wi-Fi: --md-option wifi=%s? (on, off, nonet, badauth or fail)", how);
+    mdfw_log("Wi-Fi: -O wifi=%s? (on, off, nonet, badauth or fail)", how);
   }
   mdfw_wifi_lock();
   if (!s_lwip_ready) { /* once, as the Pico SDK does */

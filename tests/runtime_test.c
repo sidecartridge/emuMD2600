@@ -25,7 +25,7 @@ static void app_main(void) {
   CHECK(strcmp(mdfw_option("b"), "last") == 0);
   CHECK(strcmp(mdfw_option("flag"), "1") == 0);
   CHECK(strcmp(mdfw_option("empty"), "") == 0);
-  CHECK(strcmp(mdfw_option("sd"), "x") == 0); /* after a semicolon, as Hatari joins them */
+  CHECK(strcmp(mdfw_option("sd"), "x") == 0); /* after a semicolon */
   CHECK(mdfw_option("missing") == NULL);
 
   mdfw_log("logged %d", 42);

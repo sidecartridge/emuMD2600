@@ -9,7 +9,7 @@
  *              a custom platform (platform/uni_platform.h) builds
  *              unchanged, over runtime/bluepad32/bluepad32.c, which plays
  *              scripted controllers in place of the radio. Written for
- *              EmuMD; none of Bluepad32 or BTstack is used. What is here
+ *              emuMD2600; none of Bluepad32 or BTstack is used. What is here
  *              is what a platform uses; the rest of Bluepad32's API (its
  *              console, properties, the parsers) is not provided, so a
  *              firmware calling it will not build, rather than not link.
