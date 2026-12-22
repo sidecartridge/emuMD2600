@@ -433,10 +433,13 @@ def build(proj, verbose=False, jobs=None, clean=False):
     flags = compile_flags(proj)
     os.makedirs(proj.build_dir, exist_ok=True)
 
-    # Rebuild everything when the flags change.
+    # Rebuild everything when the flags change, or when the headers appear that
+    # runtime/banks.c and modelled.h look for.
+    seen = ["%s/%s" % (f[2:], h) for f in flags if f.startswith("-I")
+            for h in ("banks.h", "romemul.h") if os.path.exists(os.path.join(f[2:], h))]
     stamp = os.path.join(proj.build_dir, "flags")
     digest = hashlib.sha1(" ".join(compiler() + compiler(True) + flags + proj.cxxflags
-                                   + net_cflags + net_libs).encode()).hexdigest()
+                                   + net_cflags + net_libs + seen).encode()).hexdigest()
     old = open(stamp).read() if os.path.exists(stamp) else ""
     force = clean or old != digest
     if force and os.path.exists(stamp):

@@ -6,6 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define BANKS_GROUPS_MAX 3
+
 typedef struct {
   const char *name;
   uint32_t banks, first, groupBits, groups, quarters, groupStep, start, counter;

@@ -23,10 +23,14 @@
 #if __has_include("banks.h") && __has_include("romemul.h")
 #include "banks.h"
 #include "romemul.h"
+#endif
+
+#ifdef BANKS_GROUPS_MAX /* private-firmware's, not another banks.h */
 
 #define OFFSET_MASK (ROMEMUL_ROM_SIZE - 1u)
 #define CE 0x1000u
 #define GROUPS 2       /* whole banks: two at most */
+#define MACHINES 4     /* pio2's state machines: a start keeps its own */
 #define REPORT_DEPTH 4 /* a state machine's FIFO; one more is lost */
 
 typedef struct {
@@ -40,11 +44,16 @@ typedef struct {
 static watcher_t s_watcher[GROUPS];
 static const RomemulEntry *s_banks;
 static const BankScheme *s_scheme; /* NULL: not started */
+static unsigned s_machines;        /* used by every start so far */
+static uint32_t s_group_bits;      /* the first start's: the program is loaded once */
 
 /* The firmware's banks.c has them; not all firmwares with a banks.h do. */
 __attribute__((weak)) volatile BankStats vcsromBanks;
 
-void mdfw_banks_reset(void) { s_scheme = NULL; }
+void mdfw_banks_reset(void) {
+  s_scheme = NULL;
+  s_machines = 0;
+}
 
 /* The bus is at `addr`: a visit to a group is one report, however long. */
 void mdfw_banks_cycle(uint16_t addr) {
@@ -132,6 +141,14 @@ bool banks_start(const void *banks, const BankScheme *scheme) {
       (scheme->counter && ((scheme->banks & (scheme->banks - 1u)) || scheme->groups != 1))) {
     return refused(scheme, "does not fit the watchers");
   }
+  if (s_machines && (s_group_bits != scheme->groupBits || s_machines + scheme->groups > MACHINES)) {
+    return refused(scheme, "does not start: earlier starts keep their watchers");
+  }
+  s_machines += scheme->groups;
+  s_group_bits = scheme->groupBits;
+#if defined(VCSROM_CHANNEL) && (VCSROM_CHANNEL != 0)
+  mdfw_log("banks_start: the banks switch, but the command channel hears nothing: it is not modelled");
+#endif
   memset(s_watcher, 0, sizeof(s_watcher));
   for (uint32_t g = 0; g < scheme->groups; g++) {
     const uint32_t hotspot = banks_hotspot(scheme, g * size);

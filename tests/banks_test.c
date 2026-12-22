@@ -22,11 +22,20 @@ static const BankScheme *s_scheme;
 static BanksPageWork s_work;
 static bool s_started;
 static volatile bool s_reset;
+/* Started again after s_scheme, one after the other; which ones did. */
+static const BankScheme *s_again[4];
+static unsigned s_restarts;
+static volatile bool s_tried;
 
 static void app_main(void) {
   romemul_start(s_rom[s_scheme->start]);
   s_started = banks_start(s_rom, s_scheme);
   banks_setPageWork(s_work);
+  for (unsigned i = 0; s_again[i]; i++) {
+    multicore_reset_core1();
+    if (banks_start(s_rom, s_again[i])) s_restarts |= 1u << i;
+  }
+  s_tried = true;
   while (!s_reset) sleep_us(100);
   multicore_reset_core1();
   for (;;) sleep_ms(1000);
@@ -69,14 +78,12 @@ static void check_switches(const char *options) {
   for (int round = 0; round < 3; round++) {
     for (uint32_t b = 0; b < 8; b++) {
       const uint32_t bank = b * 5u % 8u; /* one group, then the other */
-      const uint8_t before = console_read(0x1000);
       const emumd2600_answer_t a = console_cycle((uint16_t)(0x1FF4 + bank), 0, 0);
 #ifdef VCSROM_MASK
       CHECK(a.drive == 0);
 #else
-      CHECK(a.drive == 0xFF && a.data == 0x50 + before);
+      CHECK(a.drive == 0xFF && a.data == 0x50 + bank); /* the new bank's, already */
 #endif
-      (void)before;
       CHECK(console_read(0x1000) == bank); /* the very next cycle */
       CHECK(vcsromBanks.current == bank && vcsromBanks.switches == ++switches);
     }
@@ -180,6 +187,49 @@ static void check_page_work(void) {
   stop();
 }
 
+/* Reads during a work wait, four of each group, and the first group's go
+ * first: not the order they were read in. */
+static void check_queue(void) {
+  start(&F4, slow_work, "");
+  console_cycle(0x1FF4, 0, 0);
+  static const uint16_t reads[] = {0x1FF9, 0x1FF5, 0x1FF9, 0x1FF6, 0x1FFA, 0x1FF7,
+                                   0x1FFB, 0x1FF5, 0x1FF9, 0x1FF6, 0x1FF8};
+  for (unsigned i = 0; i < sizeof(reads) / sizeof(reads[0]); i++) {
+    console_cycle(reads[i], 0, 0);
+    console_cycle(0x80, 0, 0);
+  }
+  CHECK(vcsromBanks.switches == 1);
+  for (int i = 0; i < 130; i++) console_cycle(0x80, 0, 0);
+  /* Group 0: 1 2 3 1, and the 2 is lost. Group 1: 5 5 6 7, and 5 4 are lost. */
+  CHECK(console_read(0x1000) == 7 && vcsromBanks.switches == 9 && vcsromBanks.strays == 0);
+  CHECK(vcsromPageWork.calls == 1 && vcsromPageWork.late == 1);
+  stop();
+
+  /* A counter's bank 0 is no moment for the work. */
+  start(&F0, quick_work, "");
+  console_cycle(0x1FF0, 0, 0);
+  CHECK(console_read(0x1000) == 0 && vcsromPageWork.calls == 0);
+  stop();
+}
+
+/* A start's watchers are never given back, nor is their width changed. */
+static void check_again(void) {
+  static const BankScheme F8 = {.name = "F8", .banks = 2, .first = 0xFF8, .groupBits = 1, .groups = 1};
+  s_restarts = 0;
+  s_tried = false;
+  s_again[0] = &F8;
+  s_again[1] = &F4;
+  s_again[2] = &F4;
+  start(&F4, NULL, "");
+  console_until_us(mdfw_time_us() + 200);
+  CHECK(s_tried && s_started && s_restarts == 2);
+  memset(s_again, 0, sizeof(s_again));
+  stop();
+  start(&F8, NULL, ""); /* a new boot has them all */
+  CHECK(s_started);
+  stop();
+}
+
 static void check_refused(void) {
   static const BankScheme bad[] = {
       {.name = "SC", .banks = 8, .first = 0xFF4, .groupBits = 2, .groups = 2, .ramSize = 128},
@@ -204,7 +254,7 @@ static void check_pins(void) {
 #ifdef VCSROM_MASK
   CHECK((uint8_t)(gpio_get_all64() >> 32) == 0x3C);
 #else
-  CHECK((uint8_t)(gpio_get_all64() >> 32) == 0x50);
+  CHECK((uint8_t)(gpio_get_all64() >> 32) == 0x52);
 #endif
   s_rom[2][5] = (RomemulEntry)(sizeof(RomemulEntry) == 2 ? 0x0FA5 : 0xA5); /* four pins */
   const emumd2600_answer_t a = console_cycle(0x1005, 0x3C, 0);
@@ -224,6 +274,8 @@ int main(void) {
   check_schemes();
   check_reset();
   check_page_work();
+  check_queue();
+  check_again();
   check_refused();
   check_pins();
 #ifdef VCSROM_MASK

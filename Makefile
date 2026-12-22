@@ -99,8 +99,7 @@ build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.
 		tests/bluepad32_test.c -lpthread -o $@
 
 # These two wait 10 s for a core that never stops: beside the others.
-test: build/turns_test build/runtime_test build/main_test build/board_test build/banks_test \
-		build/banks_mask_test \
+test: build/turns_test build/runtime_test build/main_test build/board_test \
 		build/banks_test build/banks_mask_test build/bluepad32_test test-reboot
 	rm -rf build/test-sd build/test-pads
 	build/turns_test stuck & a=$$!; build/turns_test printing & b=$$!; \
@@ -136,6 +135,6 @@ stella:
 	stella/build-stella.sh
 
 clean:
-	rm -rf build/runtime_test build/main_test build/board_test build/banks_test \
-		build/banks_mask_test build/bluepad32_test build/wifi_test \
+	rm -rf build/runtime_test build/main_test build/board_test build/banks_test* \
+		build/banks_mask_test* build/bluepad32_test build/wifi_test \
 		build/test-sd build/test-pads examples/*/build

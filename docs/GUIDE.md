@@ -75,7 +75,8 @@ from `$80`, and what the board said if it ended the run.
 A `.mdfw` is the cartridge: a library that Stella asks for its answer on every
 bus cycle of the 6507, through `include/emumd2600_plugin.h`. `mdfw build` makes
 it from the firmware's C and a `mdfw.ini`, which `mdfw init` starts with every
-key explained. So far it runs firmwares that serve 4 KB.
+key explained. It runs firmwares that serve 4 KB, or banks of
+4 KB (see Bank switching).
 
 `examples/hello` is a whole one: a firmware with its `main()`, and the 2600
 program it serves.
@@ -160,7 +161,7 @@ files =
     ../rp/src/banks.c
 
 [compile]
-cflags = -DVCSROM_MASK=1
+defines = VCSROM_MASK=1
 
 [variables]
 report =
@@ -177,14 +178,20 @@ report =
 - **Schemes.** F8, F6, F4, EF, DF, BF, JANE and F0. `banks_start()` returns
   false for the others (RAM on the cartridge, slices, hotspots with A12 low, FE,
   DPC+), and the log says why.
+- **The command channel is not modelled.** With `VCSROM_CHANNEL` the banks switch,
+  but nothing the 6507 sends arrives, and the log says so.
+- **The switch** is in time for the hotspot's own read: without the mask the 6507
+  gets the new bank's byte there, as on the board.
 - **The drive mask.** With `VCSROM_MASK` an entry has the byte in bits 0-7 and
   the pins that are driven in bits 8-15. The pins that are not keep what the bus
   had, and a write to such an address is no contention.
-- **The page work** is called at each switch to bank 0. A hotspot read while it
-  runs is served when it ends, and `vcsromPageWork.late` counts it.
-- **Alignment is not checked.** The board needs each bank aligned to its size,
-  8 KB with the mask. A computer only guarantees 4 KB, so `romemul_start()`
-  accepts that here and refuses it on the board.
+- **The page work** is called at each switch to bank 0. Hotspots read while it
+  runs are served when it ends, up to four of each group of hotspots and the
+  first group's first. `vcsromPageWork.late` counts the runs that ended with one
+  waiting.
+- **Alignment** is checked only to 4 KB, all that a computer guarantees. With the
+  mask the board needs 8 KB, so a bank that `romemul_start()` accepts here may be
+  refused there.
 
 ### The report
 

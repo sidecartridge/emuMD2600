@@ -53,12 +53,14 @@ static const RomemulEntry *s_rom; /* what it serves; NULL: not started */
 static watch_t s_watch[WATCHERS];
 static uint16_t s_addr; /* the port: A0-A12 */
 static uint8_t s_data;
+static bool s_switched;
 
 void mdfw_engine_reset(void) {
   s_rom = NULL;
   memset(s_watch, 0, sizeof(s_watch));
   s_addr = 0;
   s_data = 0;
+  s_switched = false;
   mdfw_banks_reset();
 }
 
@@ -67,7 +69,15 @@ uint8_t mdfw_engine_data(void) { return s_data; }
 void mdfw_engine_set_data(uint8_t data) { s_data = data; }
 
 void mdfw_engine_serve(const void *bank) {
-  if (s_rom) s_rom = bank;
+  if (!s_rom) return;
+  s_rom = bank;
+  s_switched = true;
+}
+
+bool mdfw_engine_switched(void) {
+  const bool switched = s_switched;
+  s_switched = false;
+  return switched;
 }
 
 bool mdfw_engine_live(void) { return s_rom != NULL; }

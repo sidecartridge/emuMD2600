@@ -30,8 +30,11 @@ static inline bool mdfw_engine_aligned(const void *rom, size_t bank_bytes) {
   return (uintptr_t)rom % (bank_bytes < 4096 ? bank_bytes : 4096) == 0;
 }
 
-/* The bank that is served from the next cycle on (banks.c). */
+/* The bank that is served from now on (banks.c). The address on the port is
+ * looked up again in it, well before the 6507 takes the byte, and
+ * mdfw_engine_switched() says once that it was. */
 void mdfw_engine_serve(const void *bank);
+bool mdfw_engine_switched(void);
 /* banks.c's part of a cycle, and of a reset. */
 void mdfw_banks_cycle(uint16_t addr);
 void mdfw_banks_reset(void);
