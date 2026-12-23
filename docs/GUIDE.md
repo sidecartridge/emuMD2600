@@ -70,7 +70,16 @@ the caller to decide.
 `--report FILE`, with `--headless`, saves what happened as JSON: the exit
 status and why the run ended, the scanlines of each frame (the first one is
 short: the ROM had not started its picture), the console's 128 bytes of RAM
-from `$80`, and what the board said if it ended the run.
+from `$80`, and what the board said if it ended the run. `end` is where the beam
+was: the scanline, counted from the end of VSYNC as `lines` is, and the colour
+clock, 0 to 227. `cartridge` is the type that Stella played (`F8`, `4K`, or `MDFW`)
+and whether it detected it itself. To say the type, use `-- -bs F8`; a file's
+extension, as in `game.f8`, does too, and wins.
+
+A `--screenshot` is the last whole frame as the TIA drew it, with nothing of the
+frame before: 320 pixels a line, two for each of the TIA's, and 274 lines for PAL
+or 228 for NTSC. The first is scanline 32 or 23, counted as above. The colours are
+those of Stella's `standard` palette, and no version changes them without saying so.
 
 `--record FILE.avi`, with a window or without one, films the run in an AVI:
 each frame as a PNG that loses nothing, and the TIA's sound, centred on zero as
