@@ -160,8 +160,9 @@ tools/mdfw run --tv pal --headless --frames 20 --trace run.trace tests/rom/trace
   to A12: `1FF8` is `$FFF8` too. The TIA's mirrors are other addresses: `0000-0FFF` has them all.
 - **A line that starts with `#`** is not an access, and there may be others in time: skip
   the ones you do not know. `# reset` is the console switched on, or off and on with
-  `-resetat`, where `cycle` starts again at 0 and `frame` goes on. A real 6507 spends some cycles more there, which Stella
-  does not have. A board that restarts leaves no line, as the 6507 does not stop.
+  `-resetat`, where `cycle` starts again at 0 and `frame` goes on. A real 6507 spends
+  some cycles more there, which Stella does not have. A board that restarts leaves no
+  line, as the 6507 does not stop.
 - **`# end` counts the accesses**, however the run ended. A file without it was cut: a
   crash, `--timeout`, or a disk that filled up, which ends the run with status 4. A run
   that could not start has no file.
