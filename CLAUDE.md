@@ -63,6 +63,8 @@ These rules win over "Working style" below where the two differ.
 - `runtime/channel.c` calls a firmware's own `channel_captureStay()` once a stay, on core 1, with
   the pins and the cycle counter that it reads scripted. `tests/channel_test.c` has its checks.
 - `--record` is the fork's (`src/common/AviRecorder.cxx`); `tests/record_test.py` reads its AVI back.
+- `--trace` is too (`src/emucore/BusTrace.cxx`, called by `M6502.cxx`); `tests/trace_test.py` has what
+  the 6507 does in each cycle of `tests/rom/trace.asm`.
 - `tests/parts/` is a firmware that uses the flash, the card, core 1 and the radio in Stella, for
   `tests/parts_test.py`. `runtime/template/sdcard.c` stands in for a firmware's own `sdcard.c`.
 - `tests/cart/` is a firmware with banks, a command channel and an input window, for

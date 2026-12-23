@@ -62,6 +62,8 @@ mdfw run --headless --tv pal --frames 300 --timeout 120 \
   misspelt, or a time after the last frame, does nothing and says nothing. For the
   joysticks and the console's switches, `--script FILE`.
 - `--record film.avi` films it.
+- `--trace run.trace` writes each access of the 6507, and `--trace-at 1FF8-1FFF` only
+  those: for a ROM that goes wrong, or to see what it asks of the cartridge.
 - The same command gives the same run, unless it uses the network. Compare
   `mdfw.served` of two reports to know that the 6507 saw the same.
 - The firmware's computer is `10.0.2.2`; `-O wifi_forward=tcp:8080:80` lets this one
