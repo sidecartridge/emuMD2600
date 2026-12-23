@@ -53,8 +53,8 @@ says and runs that. Anything after `--` goes to Stella as it is:
 | --- | --- |
 | 0 | every frame was run |
 | 1, 2 | `mdfw` or Stella could not start: read the message |
-| 3 | the ROM is missing or is not one, or the script has a line that cannot be read |
-| 4 | the picture, the report or the recording could not be saved |
+| 3 | the ROM is missing or is not one, or the script or `--trace-at` cannot be read |
+| 4 | the picture, the report, the recording or the trace could not be saved |
 | 5 | told to quit before the last frame |
 | 6 | the emulation stopped by itself |
 | 10 | a `.mdfw`'s board jumped to Booster, and there was none (`--booster`) |
@@ -125,6 +125,53 @@ board's buttons, frame by frame:
   another controller, such as paddles.
 - **A line that cannot be read** stops the run before its first frame, with its
   number. A `.mdfw`'s firmware has started by then.
+
+## What the 6507 did
+
+`--trace FILE`, with `--headless`, writes a line for each access of the 6507 to
+its bus, in order, for a ROM and for a `.mdfw`:
+
+```sh
+tools/mdfw run --tv pal --headless --frames 20 --trace run.trace tests/rom/trace.bin
+```
+
+```
+# emumd2600 trace 1
+# cycle frame line clock kind addr value pc bank
+# reset
+...
+26 0 0 78 arg F011 00 F00F 0
+27 0 0 81 dummy 0090 B6 F00F -
+28 0 0 84 write 0090 10 F00F -
+...
+# end 39623
+```
+
+| Field | |
+| --- | --- |
+| `cycle` | the 6507's cycles from the last reset |
+| `frame`, `line`, `clock` | where the beam was at the end of that cycle. Frames start at 0, as in a script. Lines are counted from the end of VSYNC, as in the report, so VSYNC's are the last ones of a frame |
+| `kind` | `op`, an instruction's first byte; `arg`, its other bytes; `read`; `dummy`, a read that the 6507 makes and does not use; `write` |
+| `addr`, `value` | in hexadecimal, the address with the 16 bits that the program has. For a write, the 6507's value, though the cartridge may change it on the bus. `--` for a read that ended the run before its answer |
+| `pc` | the instruction that made the access; `-` for the two reads of the vector at a reset |
+| `bank` | the cartridge's at that address, as Stella numbers them: after a read, so on a hotspot the one changed to, and before a write. `-` below `$1000`, and for a `.mdfw` |
+
+- **`--trace-at 1FF8-1FFF,19`** leaves only those addresses and ranges, compared by A0
+  to A12: `1FF8` is `$FFF8` too. The TIA's mirrors are other addresses: `0000-0FFF` has them all.
+- **A line that starts with `#`** is not an access, and there may be others in time: skip
+  the ones you do not know. `# reset` is the console switched on, or off and on with
+  `-resetat`, where `cycle` starts again at 0 and `frame` goes on. A real 6507 spends
+  some cycles more there, which Stella does not have. A board that restarts leaves no
+  line, as the 6507 does not stop.
+- **`# end` counts the accesses**, however the run ended. A file without it was cut: a
+  crash, `--timeout`, or a disk that filled up, which ends the run with status 4. A run
+  that could not start has no file.
+- **Everything is some 400 KB a frame**, and there is no limit.
+- **Every cycle is a line**, but for those that WSYNC stops the 6507: the read at which
+  it stops is one, in the cycle that answers it. **INC and the like** write twice, first what they read: both are `write`.
+  An undocumented NOP that reads memory has a `read`.
+- **A program that sends no VSYNC** has its frames cut by Stella, some 360 lines each, and
+  late if it does not touch the TIA either: there, go by `cycle` and `clock`.
 
 ## Building your firmware
 

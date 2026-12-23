@@ -40,6 +40,7 @@ test-run:
 	python3 tests/run_test.py
 	python3 tests/plugin_test.py
 	python3 tests/record_test.py
+	python3 tests/trace_test.py
 
 test-hello:
 	python3 tests/hello_test.py
