@@ -14,11 +14,13 @@
 #   make test-parts  the flash, the card, core 1, Wi-Fi and Bluetooth, in Stella
 #   make test-hello  the example: its pictures, buttons, restart, and the build
 #                  that must fail
+#   make test-booster  an app and a stand-in for Booster on one board
 #   make test-template  md2600-template's own app starts and serves
 #   make test-cart a cartridge with banks, a command channel and inputs
 #   make test-local  what tests/local has: firmwares that are not public
 #   make test-bluetooth  Bluetooth's alone (scripted controllers)
-#   make test-reboot     fresh RAM at a reboot, in a .mdfw as loaded
+#   make test-reboot     fresh RAM at a reboot, in a .mdfw as loaded, and what
+#                  two images share
 #   make test-wifi the Wi-Fi example, against a web server here (needs libslirp)
 #   make clean
 
@@ -28,10 +30,10 @@ TEST_CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
 	-Iruntime/shim -Iinclude -Iruntime -Itests
 
 .PHONY: all example check check-linux test test-run test-bluetooth test-reboot \
-	test-wifi test-cart test-local test-hello test-parts test-template stella clean
+	test-wifi test-cart test-local test-hello test-parts test-booster test-template stella clean
 all: example
 
-check: test test-run test-hello test-cart test-parts test-wifi test-template test-local
+check: test test-run test-hello test-booster test-cart test-parts test-wifi test-template test-local
 	@echo "check: everything passes"
 
 test-run:
@@ -42,6 +44,9 @@ test-run:
 test-hello:
 	python3 tests/hello_test.py
 	python3 tests/script_test.py
+
+test-booster:
+	python3 tests/booster_test.py
 
 # The radio's are skipped without libslirp.
 test-parts:
@@ -154,11 +159,14 @@ test-bluetooth: build/bluepad32_test
 test-wifi:
 	python3 tests/wifi_test.py
 
-test-reboot: build/reboot_test
+test-reboot: build/reboot_test build/images_test
 	$(MDFW) build -f tests/reboot/mdfw.ini
 	build/reboot_test tests/reboot/build/reboot.mdfw
+	$(MDFW) build -f tests/images/app.ini
+	$(MDFW) build -f tests/images/booster.ini
+	build/images_test tests/images/build/app.mdfw tests/images/build/booster.mdfw
 
-build/reboot_test: tests/reboot_test.c include/emumd2600_plugin.h
+build/reboot_test build/images_test: build/%: tests/%.c include/emumd2600_plugin.h
 	@mkdir -p build
 	$(CC) -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Iinclude $< -ldl -o $@
 

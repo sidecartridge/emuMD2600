@@ -1,5 +1,6 @@
 ; hello.asm - the example's 2600 program: HELLO on a colour the firmware gives.
-; PAL unless NTSC=1 is defined. Uses no include file.
+; PAL unless NTSC=1 is defined. Uses no include file. With BOOSTER=1 the word is
+; BOOST, for examples/booster.
 ;
 ; It counts its frames at $82-$83 (low byte first) and keeps $A5 at $80. Its
 ; talk with the firmware (firmware/main.c has the same addresses):
@@ -19,6 +20,9 @@
 
         IFNCONST NTSC
 NTSC    = 0
+        ENDIF
+        IFNCONST BOOSTER
+BOOSTER = 0
         ENDIF
         IF NTSC
 VBLANK_LINES = 37
@@ -141,9 +145,15 @@ away_end
 
 ; The word, 20 dots wide, once in each half of the screen. Rows from the
 ; last to the first.
+        IF BOOSTER
+pf0     .byte $30,$50,$30,$50,$30
+pf1     .byte $EE,$AA,$AA,$AA,$EE
+pf2     .byte $27,$24,$27,$21,$77
+        ELSE
 pf0     .byte $50,$50,$70,$50,$50
 pf1     .byte $EE,$88,$C8,$88,$E8
 pf2     .byte $77,$51,$51,$51,$71
+        ENDIF
 
         ORG $FF00
 colour  .byte $00

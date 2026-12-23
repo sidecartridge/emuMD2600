@@ -56,12 +56,11 @@ typedef struct {
   unsigned clock_reads, spins;
 } core_t;
 
-/* The baton outlives a reboot (ram.c), as does the clock. */
+/* The baton outlives a reboot (ram.c), as does the clock (mdfw_board). */
 static pthread_mutex_t s_lock MDFW_KEEP = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_given[3] MDFW_KEEP = {
     PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER};
 static int s_turn MDFW_KEEP = MDFW_CONSOLE;
-static uint64_t s_cycle MDFW_KEEP;
 static uint64_t s_start MDFW_KEEP; /* the board's last start */
 static uint32_t s_hz MDFW_KEEP = 1182298;
 static bool s_every_cycle MDFW_KEEP;
@@ -76,16 +75,16 @@ int mdfw_turn_self(void) { return s_self; }
 /* The clock                                                            */
 /* ------------------------------------------------------------------ */
 
-uint64_t mdfw_cycle(void) { return s_cycle; }
+uint64_t mdfw_cycle(void) { return mdfw_board->cycle; }
 uint32_t mdfw_clock_hz(void) { return s_hz; }
 
-uint64_t mdfw_cycles_up(void) { return s_cycle - s_start; }
+uint64_t mdfw_cycles_up(void) { return mdfw_board->cycle - s_start; }
 
 static uint64_t us_of(uint64_t cycles) {
   return cycles / s_hz * 1000000u + cycles % s_hz * 1000000u / s_hz;
 }
-uint64_t mdfw_time_us(void) { return us_of(s_cycle - s_start); }
-uint64_t mdfw_powered_us(void) { return us_of(s_cycle); }
+uint64_t mdfw_time_us(void) { return us_of(mdfw_board->cycle - s_start); }
+uint64_t mdfw_powered_us(void) { return us_of(mdfw_board->cycle); }
 
 static uint64_t cycles_in(uint64_t us) {
   if (us / 1000000u >= MDFW_NEVER / s_hz - 1u) return MDFW_NEVER;
@@ -258,7 +257,7 @@ bool mdfw_wait(bool (*ready)(void *), void *arg, uint64_t until) {
     panic("a timer's callback waits for something that cannot happen until it returns");
   }
   core_t *c = &s_core[s_self];
-  if (until <= s_cycle) { /* no wait: a loop of these is one on the clock */
+  if (until <= mdfw_board->cycle) { /* no wait: a loop of these is one on the clock */
     mdfw_clock_read();
     return ready && ready(arg);
   }
@@ -275,11 +274,11 @@ void mdfw_wait_forever(void) {
 }
 
 static void idle_wait(core_t *c, uint64_t cycles) {
-  uint64_t until = s_cycle + (s_every_cycle ? 1u : cycles);
+  uint64_t until = mdfw_board->cycle + (s_every_cycle ? 1u : cycles);
   if (c->asked < until) until = c->asked;
   c->watching = c->polled;
   c->idle = true;
-  mdfw_wait(NULL, NULL, until > s_cycle ? until : s_cycle + 1u);
+  mdfw_wait(NULL, NULL, until > mdfw_board->cycle ? until : mdfw_board->cycle + 1u);
   c->idle = false;
 }
 
@@ -359,7 +358,7 @@ void mdfw_lock(mdfw_lock_t *lock) {
   if (!lock->owner && s_self != MDFW_CONSOLE) {
     const core_t *other = &s_core[s_self ^ 1];
     if (other->live && other->ready == is_free && other->arg == lock) {
-      s_core[s_self].until = s_cycle; /* after it, in this cycle */
+      s_core[s_self].until = mdfw_board->cycle; /* after it, in this cycle */
       park(&s_core[s_self]);
     }
   }
@@ -377,14 +376,14 @@ void mdfw_unlock(mdfw_lock_t *lock) {
 /* ------------------------------------------------------------------ */
 
 void mdfw_turns_power_on(uint32_t clock_hz, bool every_cycle, bool cold) {
-  if (cold) s_cycle = 0;
-  s_start = s_cycle;
+  if (cold) mdfw_board->cycle = 0;
+  s_start = mdfw_board->cycle;
   if (clock_hz) s_hz = clock_hz;
   s_every_cycle = every_cycle;
 }
 
 static bool due(const core_t *c) {
-  return c->live && (c->woken || c->until <= s_cycle || (c->ready && c->ready(c->arg)));
+  return c->live && (c->woken || c->until <= mdfw_board->cycle || (c->ready && c->ready(c->arg)));
 }
 
 void mdfw_turns_run(void) {
@@ -418,10 +417,10 @@ uint64_t mdfw_turns_next(void) {
   const uint64_t button = cycles_in(mdfw_runtime_pins_next());
   if (button < next) next = button;
   for (int i = 0; i < 2; i++) {
-    if (due(&s_core[i])) return s_cycle + 1u; /* TURNS_A_CYCLE stopped it */
+    if (due(&s_core[i])) return mdfw_board->cycle + 1u; /* TURNS_A_CYCLE stopped it */
     if (s_core[i].live && s_core[i].until < next) next = s_core[i].until;
   }
-  return next > s_cycle ? next : s_cycle + 1u;
+  return next > mdfw_board->cycle ? next : mdfw_board->cycle + 1u;
 }
 
-void mdfw_turns_set_cycle(uint64_t cycle) { s_cycle = cycle; }
+void mdfw_turns_set_cycle(uint64_t cycle) { mdfw_board->cycle = cycle; }

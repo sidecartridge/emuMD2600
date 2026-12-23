@@ -23,7 +23,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 CACHE=${EMUMD2600_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/emumd2600}
 STELLA_GIT=${STELLA_GIT:-https://github.com/sidecartridge/stella.git}
 # The fork's emumd2600 branch, as this version of emuMD2600 was made for.
-STELLA_COMMIT=${STELLA_COMMIT:-9654f2c9102e2c2c7bf796fcf8c55362c4b2da5d}
+STELLA_COMMIT=${STELLA_COMMIT:-b1a7e5e69bc9342cb376a91ac80ba79ffab74688}
 # Where mdfw looks for it too (STELLA_SRC in tools/mdfw).
 SRC=${1:-$CACHE/stella-forks/${STELLA_COMMIT:0:12}}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}

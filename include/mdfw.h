@@ -79,9 +79,12 @@ const char *mdfw_sd_root(void);
 const char *mdfw_option(const char *key);
 int mdfw_option_int(const char *key, int def);
 
-/* An app that jumps to Booster calls it in a build for a computer: the run
- * ends there, as Booster is not run. */
+/* An app that jumps to Booster calls it in a build for a computer: Booster's
+ * image starts, or the run ends there if there is none (mdfw run --booster). */
 void poweronHostJump(uint32_t stackTop, uint32_t resetHandler) __attribute__((noreturn));
+
+/* mdfw.ini's uuid; in Booster's image, that of the app it was given with. */
+const char *mdfw_app_uuid(void);
 
 bool mdfw_verbose(void);
 /* To the emulator's log, prefixed with the firmware name. */

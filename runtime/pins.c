@@ -58,15 +58,12 @@ typedef struct {
 } led_t;
 static const led_t s_leds[2] = {{"EMUL", EMUL_LED_GPIO}, {"VOL", VOL_LED_GPIO}};
 
-/* Reported, and counted from power-on. */
-mdfw_led_t mdfw_leds[2] MDFW_KEEP;
-
 static void leds_update(void) {
   for (int i = 0; i < 2; i++) {
     const uint8_t on = (s_out & s_output & BIT(s_leds[i].pin)) != 0;
-    if (on == mdfw_leds[i].on) continue;
-    mdfw_leds[i].on = on;
-    mdfw_leds[i].changes++;
+    if (on == mdfw_board->leds[i].on) continue;
+    mdfw_board->leds[i].on = on;
+    mdfw_board->leds[i].changes++;
     mdfw_log("%s LED %s at %.3f ms", s_leds[i].name, on ? "on" : "off",
              (double)mdfw_powered_us() / 1000.0);
   }
@@ -92,9 +89,6 @@ static button_t s_buttons[3] = {{.option = "select", .pin = SELECT_GPIO},
                                 {.option = "up", .pin = SELECT_UP_GPIO},
                                 {.option = "down", .pin = SELECT_DOWN_GPIO}};
 static uint64_t s_pressed;               /* the pins of those held */
-/* Held by a run's script, in the order of s_buttons (`mdfw.buttons`): a finger
- * stays there when the power goes. */
-uint8_t mdfw_buttons MDFW_KEEP;
 static uint8_t s_buttons_seen;
 static uint64_t s_next_change = MDFW_NEVER; /* us from power-on */
 
@@ -226,12 +220,12 @@ uint64_t mdfw_runtime_pins_next(void) { return pins_asking() ? 0 : s_next_change
 
 void mdfw_runtime_pins_advance(void) {
   const uint64_t now = mdfw_powered_us();
-  if (now < s_next_change && mdfw_buttons == s_buttons_seen) return;
-  s_buttons_seen = mdfw_buttons;
+  if (now < s_next_change && mdfw_board->buttons == s_buttons_seen) return;
+  s_buttons_seen = mdfw_board->buttons;
   uint64_t pressed = 0, next = MDFW_NEVER;
   for (int i = 0; i < 3; i++) {
     const button_t *b = &s_buttons[i];
-    if (mdfw_buttons >> i & 1u) pressed |= BIT(b->pin);
+    if (mdfw_board->buttons >> i & 1u) pressed |= BIT(b->pin);
     for (unsigned n = 0; n < b->presses; n++) {
       const uint64_t from = b->press[n].from, to = b->press[n].to;
       if (now >= from && now < to) pressed |= BIT(b->pin);
@@ -262,7 +256,7 @@ void mdfw_runtime_pins_reset(void) {
 }
 
 void mdfw_runtime_pins_power_on(bool cold) {
-  if (cold) memset(mdfw_leds, 0, sizeof(mdfw_leds));
+  if (cold) memset(mdfw_board->leds, 0, sizeof(mdfw_board->leds));
   mdfw_runtime_pins_reset();
   for (int i = 0; i < 3; i++) read_schedule(&s_buttons[i]);
   s_pressed = 0;

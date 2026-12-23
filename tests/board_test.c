@@ -197,7 +197,7 @@ static void check_script(void) {
   start(fw_buttons, "up=3+2");
   for (int i = 0; i < 4; i++) {
     console_until_us(script[i].at_us);
-    mdfw_buttons = script[i].held;
+    mdfw_board->buttons = script[i].held;
   }
   console_until_us(8000);
   CHECK(s_edges == 6);
@@ -213,12 +213,12 @@ static void check_script(void) {
   start(fw_poll, "");
   console_until_us(3000);
   CHECK(s_pressed_at == 0);
-  mdfw_buttons = 1;
+  mdfw_board->buttons = 1;
   console_cycle(0x80, 0, 0);
   console_cycle(0x80, 0, 0);
   CHECK(s_pressed_at >= 3000 && s_pressed_at <= 3010);
   stop();
-  mdfw_buttons = 0;
+  mdfw_board->buttons = 0;
 }
 
 /* Other ways to ask for the same: a handler of the whole bank; a masked loop
