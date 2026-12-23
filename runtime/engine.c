@@ -49,14 +49,15 @@ typedef struct {
   uint64_t blind_until;
 } watch_t;
 
-static const RomemulEntry *s_rom; /* what it serves; NULL: not started */
+#define QUARTER (ROMEMUL_ROM_SIZE / MDFW_QUARTERS)
+static const RomemulEntry *s_rom[MDFW_QUARTERS]; /* what each serves; NULL: not started */
 static watch_t s_watch[WATCHERS];
 static uint16_t s_addr; /* the port: A0-A12 */
 static uint8_t s_data;
 static bool s_switched;
 
 void mdfw_engine_reset(void) {
-  s_rom = NULL;
+  memset(s_rom, 0, sizeof(s_rom));
   memset(s_watch, 0, sizeof(s_watch));
   s_addr = 0;
   s_data = 0;
@@ -69,11 +70,13 @@ uint16_t mdfw_engine_addr(void) { return s_addr; }
 uint8_t mdfw_engine_data(void) { return s_data; }
 void mdfw_engine_set_data(uint8_t data) { s_data = data; }
 
-void mdfw_engine_serve(const void *bank) {
-  if (!s_rom) return;
-  s_rom = bank;
+void mdfw_engine_serve_quarters(uint32_t first, uint32_t count, const void *bank) {
+  if (!mdfw_engine_live()) return;
+  for (uint32_t q = first; q < first + count; q++) s_rom[q] = bank;
   s_switched = true;
 }
+void mdfw_engine_serve(const void *bank) { mdfw_engine_serve_quarters(0, MDFW_QUARTERS, bank); }
+void mdfw_engine_changed(void) { s_switched = true; }
 
 bool mdfw_engine_switched(void) {
   const bool switched = s_switched;
@@ -81,7 +84,7 @@ bool mdfw_engine_switched(void) {
   return switched;
 }
 
-bool mdfw_engine_live(void) { return s_rom != NULL; }
+bool mdfw_engine_live(void) { return s_rom[0] != NULL; }
 
 void mdfw_engine_cycle(uint16_t addr) {
   s_addr = addr;
@@ -99,8 +102,9 @@ void mdfw_engine_cycle(uint16_t addr) {
 }
 
 emumd2600_answer_t mdfw_engine_answer(void) {
-  if (!s_rom || !(s_addr & CE)) return (emumd2600_answer_t){0, 0};
-  const RomemulEntry e = s_rom[s_addr & OFFSET_MASK];
+  if (!mdfw_engine_live() || !(s_addr & CE)) return (emumd2600_answer_t){0, 0};
+  const uint32_t offset = s_addr & OFFSET_MASK;
+  const RomemulEntry e = s_rom[offset / QUARTER][offset];
   return (emumd2600_answer_t){(uint8_t)e, (uint8_t)ENTRY_DRIVE(e)};
 }
 
@@ -109,14 +113,14 @@ emumd2600_answer_t mdfw_engine_answer(void) {
 /* ------------------------------------------------------------------ */
 
 bool romemul_start(const RomemulEntry *rom) {
-  if (!mdfw_engine_aligned(rom, ROMEMUL_ROM_SIZE * sizeof(RomemulEntry)) || s_rom) {
+  if (!mdfw_engine_aligned(rom, ROMEMUL_ROM_SIZE * sizeof(RomemulEntry)) || mdfw_engine_live()) {
     return false;
   }
-  s_rom = rom;
+  for (uint32_t q = 0; q < MDFW_QUARTERS; q++) s_rom[q] = rom;
   return true;
 }
 
-void romemul_stop(void) { s_rom = NULL; }
+void romemul_stop(void) { memset(s_rom, 0, sizeof(s_rom)); }
 
 /* Only slows the real one down. */
 void romemul_setClkdiv(uint16_t intPart, uint8_t frac) {

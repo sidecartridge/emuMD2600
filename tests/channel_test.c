@@ -176,6 +176,16 @@ static void check_banks(void) {
   console_cycle(0x1FF0, 0, 0);
   CHECK(channel_count == 0 && console_read(0x1000) == 1);
   stop();
+
+  /* Nor does the loop that takes what is written to RAM on the cartridge. */
+  static const BankScheme CV = {.name = "CV", .banks = 1, .ramSize = 1024, .ramWrite = 0x400};
+  start(&CV, "");
+  s_rom[0][0x405] = 0; /* not driven */
+  CHECK(logged("does not hear the command channel"));
+  console_cycle(0x1D01, 0, 0);
+  console_cycle(0x1405, 0x42, 1);
+  CHECK(channel_count == 0 && console_read(0x1005) == 0x42);
+  stop();
 }
 
 static void check_core1(const BankScheme *scheme) {

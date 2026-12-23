@@ -517,9 +517,8 @@ report =
   `banks_setPageWork()` are replaced by the runtime's, because their loops only
   work on real pins. So a pass here says nothing about those loops or their
   timing.
-- **Schemes.** F8, F6, F4, EF, DF, BF, JANE and F0. `banks_start()` returns
-  false for the others (RAM on the cartridge, slices, hotspots with A12 low, FE,
-  DPC+), and the log says why.
+- **Schemes.** Those of the table below. `banks_start()` returns false for one that
+  the board would not start either, and the log says why.
 - **The switch** is in time for the hotspot's own read: without the mask the 6507
   gets the new bank's byte there, as on the board.
 - **The drive mask.** With `VCSROM_MASK` an entry has the byte in bits 0-7 and
@@ -532,6 +531,28 @@ report =
 - **Alignment** is checked only to 4 KB, all that a computer guarantees. With the
   mask the board needs 8 KB, so a bank that `romemul_start()` accepts here may be
   refused there.
+
+| Scheme | In its `BankScheme` | What the board does, and Stella may not |
+| --- | --- | --- |
+| F8, F6, F4, EF, DF, BF, JANE | `groups` of hotspots | |
+| F0 | `counter` | |
+| UA, 0840 | `lowMask`: hotspots with A12 low | Of a run of accesses outside the cartridge, only the first address is seen |
+| F8SC, F6SC, F4SC, EFSC, DFSC, FA, CV | `ramSize`, `ramWrite`, `ramRead` | A read of the write port writes the byte that the bus has. Of two accesses to it in a row, at two addresses, only the second writes |
+| E0 | `quarters`, `groups` | |
+| 3F | `quarters`, `valueAddr` | Only `$003F` switches, and a read of it does too |
+| FE | `valueAddr`, `valueNext`, `valueShift`, `valueXor` | |
+| DPC+ | `dpc`, `regWrite`, `regWriteSize`; `banks_setDisplay()` before `banks_start()` | Only `DFxDATA`, `DFxLOW`, `DFxHI`, `DFxWRITE` and `DFxPUSH`. No ARM code, no fast fetch. Two writes in a row are as with RAM |
+
+- **The page work and the command channel** go only with the first row: the other
+  schemes' loops call neither.
+- **With RAM, E0, 3F, FE and DPC+** the firmware needs `VCSROM_MASK`. It leaves
+  undriven the addresses that the 6507 writes, and fills the RAM's read port in
+  every bank before `banks_start()`.
+- **With slices** (E0, 3F) the firmware gives a 4 KB frame for each slice, not a
+  bank. Frame *n* has slice *n* in every quarter that switches, and the last slice
+  in the others.
+- **Their counters** can go in the report too: `vcsromSuperchip.writes` and
+  `.rejects`, and `vcsromDpc.reads`, `.writes`, `.ignored` and `.rejects`.
 
 ### The command channel
 

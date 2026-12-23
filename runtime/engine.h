@@ -38,10 +38,15 @@ static inline bool mdfw_engine_aligned(const void *rom, size_t bank_bytes) {
   return (uintptr_t)rom % (bank_bytes < 4096 ? bank_bytes : 4096) == 0;
 }
 
-/* The bank that is served from now on (banks.c). The address on the port is
- * looked up again in it, well before the 6507 takes the byte, and
- * mdfw_engine_switched() says once that it was. */
+/* The bank that is served from now on (banks.c), in the whole window or in
+ * `count` of its quarters from `first` on. The address on the port is looked
+ * up again in it, well before the 6507 takes the byte, and
+ * mdfw_engine_switched() says once that it was. mdfw_engine_changed(): so are
+ * the bytes that are served, written meanwhile. */
+#define MDFW_QUARTERS 4u
 void mdfw_engine_serve(const void *bank);
+void mdfw_engine_serve_quarters(uint32_t first, uint32_t count, const void *bank);
+void mdfw_engine_changed(void);
 bool mdfw_engine_switched(void);
 /* banks.c's part of a cycle, and of a reset. */
 void mdfw_banks_cycle(uint16_t addr);
