@@ -11,7 +11,8 @@
 typedef struct {
   const char *name;
   uint32_t banks, first, groupBits, groups, quarters, groupStep, start, counter;
-  uint32_t lowMask, ramSize, valueAddr, dpc;
+  uint32_t lowMask, ramSize, ramWrite, ramRead;
+  uint32_t valueAddr, valueNext, valueShift, valueXor, regWrite, regWriteSize, dpc;
 } BankScheme;
 
 static inline uint32_t banks_hotspot(const BankScheme *s, uint32_t bank) {
@@ -24,6 +25,16 @@ typedef struct {
   uint32_t switches, current, strays;
 } BankStats;
 extern volatile BankStats vcsromBanks;
+typedef struct {
+  uint32_t writes, rejects;
+} ScStats;
+extern volatile ScStats vcsromSuperchip;
+typedef struct {
+  uint32_t reads, writes, ignored, rejects, rejectAddr, rejectCycles;
+} DpcStats;
+extern volatile DpcStats vcsromDpc;
+void banks_setDisplay(const uint8_t *data); /* before banks_start(): 4 KB */
+const uint8_t *banks_dpcDisplay(void);
 bool banks_start(const void *banks, const BankScheme *scheme);
 
 typedef void (*BanksPageWork)(void);

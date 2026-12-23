@@ -5,9 +5,10 @@
  * File: banks_test.c
  * Description: The bank model: the switch is there at the next cycle, what
  *              counts as one read of a hotspot, two groups, the counter, the
- *              page work, the schemes that are refused, and with VCSROM_MASK
- *              a hotspot that is not driven. Built with bytes and with the
- *              mask; tests/banks is the firmware's side.
+ *              page work, hotspots with A12 low, slices, the schemes that are
+ *              refused, and with VCSROM_MASK a hotspot that is not driven, RAM
+ *              on the cartridge, a slice or a bank taken off the data bus, and
+ *              data fetchers. Built with bytes and with the mask; tests/banks is the firmware's side.
  */
 #include "console.h"
 
@@ -24,6 +25,7 @@ static bool s_started;
 static volatile bool s_reset;
 /* Started again after s_scheme, one after the other; which ones did. */
 static const BankScheme *s_again[4];
+static bool s_twice; /* after s_reset, started once more */
 static unsigned s_restarts;
 static volatile bool s_tried;
 
@@ -38,6 +40,7 @@ static void app_main(void) {
   s_tried = true;
   while (!s_reset) sleep_us(100);
   multicore_reset_core1();
+  if (s_twice) banks_start(s_rom, s_scheme);
   for (;;) sleep_ms(1000);
 }
 const mdfw_app_t mdfw_app = {.name = "banks", .version = "v0", .main = app_main};
@@ -48,6 +51,12 @@ const mdfw_app_t mdfw_app = {.name = "banks", .version = "v0", .main = app_main}
 #define DRIVEN 0u
 #endif
 
+static uint32_t bank_or_slice(uint32_t offset, uint32_t frame) {
+  /* The quarters that no group switches have the last slice, in each frame. */
+  const uint32_t fixed = s_scheme->quarters * s_scheme->groups * 1024u;
+  return s_scheme->quarters && offset >= fixed ? s_scheme->banks - 1u : frame;
+}
+
 static void start(const BankScheme *scheme, BanksPageWork work, const char *options) {
   s_scheme = scheme;
   s_work = work;
@@ -55,10 +64,18 @@ static void start(const BankScheme *scheme, BanksPageWork work, const char *opti
   memset((void *)&vcsromBanks, 0, sizeof(vcsromBanks));
   memset((void *)&vcsromPageWork, 0, sizeof(vcsromPageWork));
   for (uint32_t b = 0; b < 16; b++) {
-    for (uint32_t i = 0; i < 4096; i++) s_rom[b][i] = (RomemulEntry)(DRIVEN | b);
-    for (uint32_t h = 0; h < scheme->banks && h < 16; h++) {
+    for (uint32_t i = 0; i < 4096; i++) {
+      s_rom[b][i] = (RomemulEntry)(DRIVEN | bank_or_slice(i, b));
+    }
+    for (uint32_t h = 0; scheme->groups && !scheme->valueAddr && h < scheme->banks && h < 16; h++) {
       s_rom[b][banks_hotspot(scheme, h)] = (RomemulEntry)(0x50 + b); /* no pin, with the mask */
     }
+    /* What the 6507 writes is not driven, and what it reads there is 0. */
+    for (uint32_t i = 0; i < scheme->ramSize; i++) {
+      s_rom[b][scheme->ramWrite + i] = 0;
+      s_rom[b][scheme->ramRead + i] = (RomemulEntry)DRIVEN;
+    }
+    for (uint32_t i = 0; i < scheme->regWriteSize; i++) s_rom[b][scheme->regWrite + i] = 0;
   }
   CHECK(console_on(options) == 0);
 }
@@ -230,19 +247,280 @@ static void check_again(void) {
   stop();
 }
 
+/* A cycle that is not on the cartridge, nor on what a scheme looks at. */
+static void elsewhere(void) { console_cycle(0x0082, 0, 0); }
+
+/* UA's: any mirror of its two addresses, and only the first access of a run
+ * outside the cartridge. */
+static void check_low(void) {
+  static const BankScheme UA = {.name = "UA", .banks = 2, .first = 0x220, .groupStep = 0x20,
+                                .lowMask = 0x260};
+  start(&UA, quick_work, "");
+  console_cycle(0x0240, 0, 0); /* it waits for A12 to rise first */
+  CHECK(s_started && console_read(0x1000) == 0);
+  console_cycle(0x0240, 0, 0);
+  CHECK(console_read(0x1000) == 1 && vcsromBanks.current == 1);
+  console_cycle(0x02A0, 0xAA, 1); /* a write is the same */
+  CHECK(console_read(0x1000) == 0);
+  console_cycle(0x1240, 0, 0); /* the cartridge's own */
+  CHECK(console_read(0x1000) == 0 && vcsromBanks.switches == 2);
+  elsewhere();
+  console_cycle(0x0240, 0, 0); /* not the first of its run */
+  CHECK(console_read(0x1000) == 0);
+  console_cycle(0x0240, 0, 0);
+  console_cycle(0x0220, 0, 0);
+  CHECK(console_read(0x1000) == 1);
+  CHECK(vcsromBanks.switches == 3 && vcsromBanks.strays == 0);
+  CHECK(vcsromPageWork.calls == 0); /* only the plain hotspots' loop has it */
+  stop();
+  /* Its watcher's program fits twice. */
+  s_restarts = 0;
+  s_again[0] = s_again[1] = &UA;
+  start(&UA, NULL, "");
+  console_until_us(mdfw_time_us() + 200);
+  CHECK(s_started && s_restarts == 1);
+  memset(s_again, 0, sizeof(s_again));
+  stop();
+}
+
+#ifdef VCSROM_MASK
+/* E0's: each group of hotspots for its own quarter, and the last one fixed. */
+static void check_slices(void) {
+  static const BankScheme E0 = {.name = "E0", .banks = 8, .first = 0xFE0, .groupBits = 3,
+                                .groups = 3, .quarters = 1, .start = 0x654};
+  start(&E0, NULL, "");
+  CHECK(s_started && vcsromBanks.current == 0x654);
+  CHECK(console_read(0x1000) == 4 && console_read(0x17FF) == 5);
+  CHECK(console_read(0x1BFF) == 6 && console_read(0x1C00) == 7);
+  uint32_t shown[3] = {4, 5, 6}, switches = 0;
+  for (uint32_t n = 0; n < 24; n++) {
+    const uint32_t h = n * 5u % 24u;
+    shown[h / 8] = h % 8;
+    console_cycle((uint16_t)(0x1FE0 + h), 0, 0);
+    /* The very next cycle, in the quarter that it changes. */
+    CHECK(console_read((uint16_t)(0x1000 + h / 8 * 0x400)) == h % 8);
+    for (uint32_t q = 0; q < 3; q++) CHECK(console_read((uint16_t)(0x13FF + q * 0x400)) == shown[q]);
+    CHECK(console_read(0x1C00) == 7 && vcsromBanks.switches == ++switches);
+    CHECK(vcsromBanks.current == (shown[2] << 8 | shown[1] << 4 | shown[0]));
+  }
+  CHECK(vcsromBanks.strays == 0);
+  stop();
+}
+
+/* The Superchip's 128 bytes, with F8's two banks. */
+static void check_ram(void) {
+  static const BankScheme SC = {.name = "F8SC", .banks = 2, .first = 0xFF8, .groupBits = 1,
+                                .groups = 1, .ramSize = 128, .ramRead = 0x80};
+  memset((void *)&vcsromSuperchip, 0, sizeof(vcsromSuperchip));
+  start(&SC, quick_work, "");
+  CHECK(s_started && console_read(0x1085) == 0);
+  CHECK(console_cycle(0x1005, 0x3C, 1).drive == 0 && !s_end_code);
+  CHECK(console_read(0x1085) == 0x3C && console_read(0x1084) == 0); /* the very next cycle */
+  console_cycle(0x1FF9, 0, 0); /* the same RAM in the other bank */
+  CHECK(console_read(0x1100) == 1 && console_read(0x1085) == 0x3C);
+  /* A read there and then the write, as an indexed store does: one stay. */
+  console_cycle(0x107F, 0x11, 0);
+  console_cycle(0x107F, 0x22, 1);
+  CHECK(console_read(0x10FF) == 0x22 && vcsromSuperchip.writes == 2);
+  /* A read alone writes what the bus had: nobody says that it is a read. */
+  console_cycle(0x1010, 0x77, 0);
+  CHECK(console_read(0x1090) == 0x77 && vcsromSuperchip.writes == 3);
+  /* On the way to another address there: only the second. */
+  console_cycle(0x1020, 0x88, 0);
+  console_cycle(0x1021, 0x99, 1);
+  CHECK(console_read(0x10A0) == 0 && console_read(0x10A1) == 0x99);
+  CHECK(vcsromSuperchip.writes == 4 && vcsromSuperchip.rejects == 1);
+  /* In a WSYNC the address is on the port for all its cycles. */
+  s_bus_cycle += 60;
+  console_cycle(0x1030, 0x44, 0);
+  CHECK(console_read(0x10B0) == 0x44 && vcsromSuperchip.writes == 5);
+  console_cycle(0x0005, 0x55, 1); /* A12 low */
+  CHECK(console_read(0x1085) == 0x3C && vcsromSuperchip.writes == 5);
+  CHECK(vcsromBanks.switches == 1 && vcsromBanks.strays == 0);
+  console_cycle(0x1FF8, 0, 0);
+  CHECK(console_read(0x1100) == 0 && vcsromPageWork.calls == 0);
+  stop();
+
+  /* No banks, and the write port above: CommaVid's. */
+  static const BankScheme CV = {.name = "CV", .banks = 1, .ramSize = 1024, .ramWrite = 0x400};
+  start(&CV, NULL, "");
+  console_cycle(0x17FE, 0x5A, 1);
+  CHECK(s_started && console_read(0x13FE) == 0x5A && console_read(0x1800) == 0);
+  stop();
+}
+
+/* 3F: the slice is the last byte of a stay on $003F. */
+static void check_value(void) {
+  static const BankScheme TIGER = {.name = "3F", .banks = 4, .groups = 1, .quarters = 2,
+                                   .valueAddr = 0x03F};
+  start(&TIGER, NULL, "");
+  CHECK(s_started && console_read(0x1000) == 0 && console_read(0x1800) == 3);
+  console_cycle(0x003F, 2, 1);
+  CHECK(console_read(0x1000) == 2 && console_read(0x17FF) == 2 && console_read(0x1800) == 3);
+  console_cycle(0x003F, 0x3F, 0); /* a read, and then the write */
+  console_cycle(0x003F, 5, 1);    /* of 4 slices: 1 */
+  CHECK(console_read(0x1000) == 1 && vcsromBanks.current == 1);
+  console_cycle(0x003E, 2, 1); /* Stella's would switch */
+  console_cycle(0x103F, 0, 0);
+  CHECK(console_read(0x1000) == 1 && vcsromBanks.switches == 2);
+  console_cycle(0x003F, 0xFE, 0); /* and not on a read */
+  CHECK(console_read(0x1000) == 2 && vcsromBanks.switches == 3 && vcsromBanks.strays == 0);
+  stop();
+  /* The quarters are taken once. */
+  s_restarts = 0;
+  s_again[0] = &TIGER;
+  start(&TIGER, NULL, "");
+  console_until_us(mdfw_time_us() + 200);
+  CHECK(s_started && s_restarts == 0);
+  memset(s_again, 0, sizeof(s_again));
+  stop();
+}
+
+/* FE: the byte after an access to $01FE says the bank, from the next cycle. */
+static void check_next(void) {
+  static const BankScheme FE = {.name = "FE", .banks = 2, .valueAddr = 0x1FE, .valueNext = 1,
+                                .valueShift = 5, .valueXor = 7};
+  start(&FE, NULL, "");
+  /* The operand of a JSR to $Dxxx in bank 0; bank 1 has $Fxxx there. */
+  s_rom[0][0x102] = (RomemulEntry)(DRIVEN | 0xD0);
+  s_rom[1][0x102] = (RomemulEntry)(DRIVEN | 0xF0);
+  CHECK(s_started);
+  console_cycle(0x01FF, 0xF1, 1);
+  console_cycle(0x01FE, 0x02, 1);
+  CHECK(console_read(0x1102) == 0xD0); /* still bank 0's */
+  CHECK(console_read(0x1000) == 1 && vcsromBanks.current == 1);
+  /* An RTS: the high byte that it pulls. */
+  console_cycle(0x01FE, 0x02, 0);
+  console_cycle(0x01FF, 0xF1, 0);
+  CHECK(console_read(0x1000) == 0 && vcsromBanks.switches == 2);
+  console_cycle(0x01FD, 0, 0); /* a nested call */
+  console_cycle(0x01FC, 0, 1);
+  CHECK(console_read(0x1102) == 0xD0 && console_read(0x1000) == 0 && vcsromBanks.switches == 2);
+  /* With the stack at $FE, two accesses in a row: the second one's. */
+  console_cycle(0x01FE, 0xF0, 0);
+  console_cycle(0x01FE, 0xD1, 1);
+  console_cycle(0x01FD, 0xF2, 1);
+  CHECK(console_read(0x1000) == 1 && vcsromBanks.switches == 3);
+  /* It is that cycle that decides, whatever its address, and no later one. */
+  console_cycle(0x01FE, 0, 0);
+  CHECK(console_read(0x1102) == 0xF0 && console_read(0x1000) == 0);
+  CHECK(console_read(0x1000) == 0 && vcsromBanks.switches == 4 && vcsromBanks.strays == 0);
+  /* Started again with bank 1 there, it believes that it is bank 0. */
+  console_cycle(0x01FE, 0, 0);
+  console_cycle(0x01FF, 0xD0, 0);
+  CHECK(console_read(0x1000) == 1);
+  s_twice = s_reset = true;
+  console_until_us(mdfw_time_us() + 200);
+  CHECK(console_read(0x1000) == 1 && vcsromBanks.current == 0);
+  console_cycle(0x01FE, 0, 0);
+  console_cycle(0x01FF, 0xF0, 0);
+  CHECK(console_read(0x1000) == 1 && vcsromBanks.switches == 6);
+  s_twice = false;
+  stop();
+}
+
+/* DPC+: each fetcher's address has its next byte, in every bank. */
+static const BankScheme DPCP = {.name = "DPCP", .banks = 6, .first = 0xFF6, .groupBits = 2,
+                                .groups = 2, .start = 5, .regWrite = 0x28, .regWriteSize = 0x58,
+                                .dpc = 1};
+static uint8_t shown_at(uint32_t at) { return (uint8_t)(at ^ at >> 8 ^ 0x5A); }
+static void point(uint32_t f, uint32_t at) {
+  console_cycle((uint16_t)(0x1050 + f), (uint8_t)at, 1);
+  elsewhere();
+  console_cycle((uint16_t)(0x1068 + f), (uint8_t)(0xF0 | at >> 8), 1); /* four bits */
+  CHECK(console_read(0x1100) == vcsromBanks.current);
+}
+static void check_fetchers(void) {
+  uint8_t display[4096];
+  for (uint32_t i = 0; i < sizeof(display); i++) display[i] = shown_at(i);
+  banks_setDisplay(display);
+  memset((void *)&vcsromDpc, 0, sizeof(vcsromDpc));
+  start(&DPCP, NULL, "");
+  CHECK(s_started && console_read(0x1100) == 5);
+  for (uint32_t i = 0; i < 3; i++) {
+    CHECK(console_read(0x1008) == shown_at(i));
+    elsewhere();
+  }
+  CHECK(console_read(0x1009) == shown_at(0)); /* each has its own place */
+  /* A stay is one read, and the byte does not change under it. */
+  CHECK(console_read(0x100F) == shown_at(0) && console_read(0x100F) == shown_at(0));
+  elsewhere();
+  CHECK(console_read(0x100F) == shown_at(1) && vcsromDpc.reads == 6);
+  for (uint32_t f = 0; f < 8; f++) {
+    point(f, 0xFFF - f);
+    for (uint32_t i = 0; i < 10; i++) { /* past the end, and round */
+      CHECK(console_read((uint16_t)(0x1008 + f)) == shown_at((0xFFF - f + i) % 4096));
+      if (i == 4) console_cycle((uint16_t)(0x1FF6 + f % 6), 0, 0);
+      elsewhere();
+    }
+    CHECK(console_read(0x1100) == f % 6);
+  }
+  CHECK(vcsromDpc.writes == 16 && vcsromDpc.reads == 86);
+  /* DF0WRITE goes on, DF1PUSH goes back, and who points there sees it. */
+  point(0, 0x200);
+  point(1, 0x201);
+  point(2, 0x200);
+  console_cycle(0x1078, 0xA1, 1); /* and read at the very next cycle */
+  CHECK(console_read(0x100A) == 0xA1 && console_read(0x1008) == shown_at(0x201));
+  console_cycle(0x1061, 0xB2, 1);
+  CHECK(console_read(0x1009) == 0xB2);
+  elsewhere();
+  CHECK(console_read(0x1009) == shown_at(0x201) && banks_dpcDisplay()[0x200] == 0xB2);
+  CHECK(vcsromDpc.ignored == 0 && vcsromDpc.rejects == 0);
+  console_cycle(0x1058, 0, 1); /* the fast fetch, which the board has not */
+  elsewhere();
+  CHECK(vcsromDpc.ignored == 1);
+  console_cycle(0x1050, 0x11, 0); /* on the way to another */
+  console_cycle(0x1053, 0x22, 1);
+  elsewhere();
+  CHECK(vcsromDpc.rejects == 1 && vcsromDpc.writes == 25);
+  CHECK(vcsromDpc.rejectAddr == (0x50u << 6 | 1u << 30));
+  console_cycle(0x1FF4, 0, 0);
+  CHECK(!s_end_code && vcsromBanks.strays == 1 && vcsromBanks.switches == 8);
+  point(3, 0x345);
+  console_cycle(0x1053, 0x10, 1); /* the low byte alone */
+  CHECK(console_read(0x100B) == shown_at(0x310));
+  point(4, 0);
+  point(5, 0xFFF);
+  console_cycle(0x1064, 0xC3, 1); /* back past the start, where another points */
+  CHECK(console_read(0x100D) == 0xC3 && console_read(0x100C) == 0xC3);
+  point(6, 0xFFF);
+  console_cycle(0x107E, 0xD4, 1);
+  CHECK(console_read(0x100E) == shown_at(0));
+  stop();
+}
+#endif
+
 static void check_refused(void) {
-  static const BankScheme bad[] = {
-      {.name = "SC", .banks = 8, .first = 0xFF4, .groupBits = 2, .groups = 2, .ramSize = 128},
-      {.name = "E0", .banks = 8, .first = 0xFE0, .groupBits = 3, .groups = 2, .quarters = 1},
-      {.name = "UA", .banks = 2, .first = 0x220, .lowMask = 0x260},
-      {.name = "FE", .banks = 2, .valueAddr = 0x1FE},
-      {.name = "DPCP", .banks = 6, .first = 0xFF6, .groupBits = 2, .groups = 2, .dpc = 1},
-      {.name = "three", .banks = 12, .first = 0xFF0, .groupBits = 2, .groups = 3}};
+  static const struct {
+    const char *why;
+    BankScheme scheme;
+  } bad[] = {
+      {"groups", {.name = "none", .banks = 2}},
+      {"groups", {.name = "three", .banks = 12, .first = 0xFF0, .groupBits = 2, .groups = 3}},
+      {"a group", {.name = "wide", .banks = 2, .first = 0xF00, .groupBits = 8, .groups = 1}},
+      {"power of two", {.name = "round", .banks = 3, .first = 0xFF0, .groupBits = 1, .groups = 1,
+                        .counter = 1}},
+      {"not two banks", {.name = "low", .banks = 3, .first = 0x220, .groupStep = 0x20, .lowMask = 0x260}},
+      {"groups", {.name = "low8", .banks = 2, .first = 0x220, .groupBits = 1, .groups = 1, .lowMask = 0x260}},
+#ifdef VCSROM_MASK
+      {"no quarter", {.name = "all", .banks = 8, .first = 0xFE0, .groupBits = 3, .groups = 2, .quarters = 2}},
+      {"power of two", {.name = "slices", .banks = 3, .groups = 1, .quarters = 2, .valueAddr = 0x3F}},
+      {"power of two", {.name = "banks", .banks = 3, .valueAddr = 0x1FE, .valueNext = 1}},
+      {"needs slices", {.name = "value", .banks = 2, .valueAddr = 0x1FE}},
+#else
+      {"VCSROM_MASK", {.name = "RAM", .banks = 1, .ramSize = 1024, .ramWrite = 0x400}},
+      {"VCSROM_MASK", {.name = "E0", .banks = 8, .first = 0xFE0, .groupBits = 3, .groups = 3, .quarters = 1}},
+      {"VCSROM_MASK", {.name = "3F", .banks = 4, .groups = 1, .quarters = 2, .valueAddr = 0x3F}},
+      {"VCSROM_MASK", {.name = "FE", .banks = 2, .valueAddr = 0x1FE, .valueNext = 1, .valueShift = 5}},
+      {"VCSROM_MASK", {.name = "DPCP", .banks = 6, .first = 0xFF6, .groupBits = 2, .groups = 2, .dpc = 1}},
+#endif
+  };
   for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
     char said[40];
-    snprintf(said, sizeof(said), "banks_start: %s ", bad[i].name);
-    start(&bad[i], NULL, "");
-    CHECK(!s_started && logged(said));
+    snprintf(said, sizeof(said), "banks_start: %s ", bad[i].scheme.name);
+    start(&bad[i].scheme, NULL, "");
+    CHECK(!s_started && logged(said) && logged(bad[i].why));
     stop();
   }
 }
@@ -276,6 +554,14 @@ int main(void) {
   check_page_work();
   check_queue();
   check_again();
+  check_low();
+#ifdef VCSROM_MASK
+  check_slices();
+  check_ram();
+  check_value();
+  check_next();
+  check_fetchers();
+#endif
   check_refused();
   check_pins();
 #ifdef VCSROM_MASK
