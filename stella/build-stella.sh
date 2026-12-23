@@ -64,8 +64,15 @@ fi
 # Stella's configure and make build inside its own folder.
 cd "$SRC"
 # (its make refuses a configuration older than the configure script)
-# -O2 is its default only while CXXFLAGS and CPPFLAGS are both empty
-[ config.mak -nt configure ] || CXXFLAGS="-O2 ${CXXFLAGS:-}" ./configure >&2
+# -O2 is its default only while CXXFLAGS and CPPFLAGS are both empty. It does not
+# ask pkg-config where png.h is (/opt/homebrew on Apple Silicon), and goes on
+# without pictures if it does not find it
+pictures() { grep -q -e -DIMAGE_SUPPORT config.mak; }
+if [ ! config.mak -nt configure ] || ! pictures; then
+    rm -rf out
+    CXXFLAGS="-O2 $(pkg-config --cflags libpng) ${CXXFLAGS:-}" ./configure >&2
+    pictures || { echo "build-stella.sh: Stella's configure cannot use libpng" >&2; exit 1; }
+fi
 # M6502.ins comes with the sources. A checkout may leave it a moment older than
 # M6502.m4, and make would then want m4 for it
 [ src/emucore/M6502.ins -nt src/emucore/M6502.m4 ] || touch src/emucore/M6502.ins

@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tarfile
 
-COMMIT = "1a0e079"
+COMMIT = "311b071"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 TEMPLATE = os.environ.get("MD2600_TEMPLATE") or os.path.join(ROOT, "..", "md2600-template")
 SRC = os.path.join(ROOT, "build", "md2600-template", COMMIT)
