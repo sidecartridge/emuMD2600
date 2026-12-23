@@ -49,9 +49,23 @@ typedef struct {
   uint64_t blind_until;
 } watch_t;
 
+/* A watcher of 2^bits hotspots, of the firmware's own (banks.c has a scheme's):
+ * the address is reported when the bus arrives at the group, and not again
+ * until it has left it. */
+typedef struct {
+  bool on, inside;
+  uint16_t group;
+  uint32_t count;
+  uint16_t fifo[WATCH_DEPTH];
+} group_t;
+#define GROUP_BITS_MAX 7u
+#define GROUP_POLL(sm) (MDFW_POLL_WATCH + WATCHERS + (unsigned)(sm))
+
 #define QUARTER (ROMEMUL_ROM_SIZE / MDFW_QUARTERS)
 static const RomemulEntry *s_rom[MDFW_QUARTERS]; /* what each serves; NULL: not started */
 static watch_t s_watch[WATCHERS];
+static group_t s_group[MDFW_MACHINES];
+static uint32_t s_machines, s_group_bits; /* taken, and what the program has */
 static uint16_t s_addr; /* the port: A0-A12 */
 static uint8_t s_data;
 static bool s_switched;
@@ -59,6 +73,8 @@ static bool s_switched;
 void mdfw_engine_reset(void) {
   memset(s_rom, 0, sizeof(s_rom));
   memset(s_watch, 0, sizeof(s_watch));
+  memset(s_group, 0, sizeof(s_group));
+  s_machines = s_group_bits = 0;
   s_addr = 0;
   s_data = 0;
   s_switched = false;
@@ -86,10 +102,32 @@ bool mdfw_engine_switched(void) {
 
 bool mdfw_engine_live(void) { return s_rom[0] != NULL; }
 
+int mdfw_engine_claim(uint32_t count, uint32_t bits, uint32_t room) {
+  if (s_machines && s_group_bits != bits) return -1;
+  const uint32_t left = room > s_machines ? room - s_machines : 0;
+  s_machines += count < left ? count : left;
+  s_group_bits = bits;
+  if (count > left) return -1;
+  return (int)(s_machines - count);
+}
+
+static void watch_groups(uint16_t addr) {
+  for (uint32_t sm = 0; sm < s_machines; sm++) {
+    group_t *g = &s_group[sm];
+    if (!g->on) continue;
+    const bool was = g->inside;
+    g->inside = (addr & CE) && (addr & OFFSET_MASK) >> s_group_bits == g->group;
+    if (!g->inside || was) continue;
+    if (g->count < WATCH_DEPTH) g->fifo[g->count++] = addr & OFFSET_MASK;
+    mdfw_wake(GROUP_POLL(sm));
+  }
+}
+
 void mdfw_engine_cycle(uint16_t addr) {
   s_addr = addr;
   mdfw_banks_cycle(addr);
   mdfw_channel_cycle(addr);
+  watch_groups(addr);
   if (!(addr & CE)) return;
   const uint64_t now = mdfw_cycle();
   for (int i = 0; i < WATCHERS; i++) {
@@ -145,4 +183,34 @@ uint32_t romemul_watchTake(int watchSm) {
   const uint32_t events = w->events;
   w->events = 0;
   return events;
+}
+
+int romemul_hotspotGroupStart(uint32_t first, uint32_t bits) {
+  if (bits < 1 || bits > GROUP_BITS_MAX || first & ((1u << bits) - 1u)) return -1;
+  const int sm = mdfw_engine_claim(1, bits, MDFW_MACHINES);
+  if (sm >= 0) s_group[sm] = (group_t){.on = true, .group = (uint16_t)((first & OFFSET_MASK) >> bits)};
+  return sm;
+}
+int romemul_hotspotStart(uint32_t first) { return romemul_hotspotGroupStart(first, 2); }
+
+static group_t *group_of(PIO pio, uint sm) {
+  if (pio != pio2 || sm >= MDFW_MACHINES || !s_group[sm].on) {
+    panic("the FIFO of a state machine that is not modelled: pio%d, %u", (int)(pio - pio0), sm);
+  }
+  return &s_group[sm];
+}
+
+bool pio_sm_is_rx_fifo_empty(PIO pio, uint sm) {
+  const group_t *g = group_of(pio, sm);
+  if (!g->count) mdfw_idle(GROUP_POLL(sm));
+  return !g->count;
+}
+
+uint32_t pio_sm_get(PIO pio, uint sm) {
+  group_t *g = group_of(pio, sm);
+  if (!g->count) return 0;
+  const uint32_t addr = g->fifo[0];
+  g->count--;
+  memmove(g->fifo, g->fifo + 1, g->count * sizeof(g->fifo[0]));
+  return addr;
 }

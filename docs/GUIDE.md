@@ -554,6 +554,32 @@ report =
 - **Their counters** can go in the report too: `vcsromSuperchip.writes` and
   `.rejects`, and `vcsromDpc.reads`, `.writes`, `.ignored` and `.rejects`.
 
+### Code written ahead of the 6507
+
+A firmware can write the page that the 6507 runs, a part at a time: it asks to be
+told when the 6507 enters one part, and writes the next.
+
+```c
+int romemul_hotspotStart(uint32_t first);                    /* 4 addresses */
+int romemul_hotspotGroupStart(uint32_t first, uint32_t bits); /* 2^bits */
+```
+
+Each returns the state machine of `pio2` that watches those addresses, or -1: `first`
+is not a multiple of the group's size, `bits` is not 1 to 7, another size is in use,
+or none is left. The
+firmware reads them with `pio_sm_is_rx_fifo_empty(pio2, sm)` and
+`pio_sm_get(pio2, sm)`, and any other state machine ends the run with an error.
+
+- **One entry a stay**: the first address of the group that the 6507 reads or
+  writes, and no other until it has been out of it. An instruction there that
+  writes to the TIA goes out, so the next one is another entry.
+- **The FIFO keeps four**, and later ones are lost.
+- **There are four state machines**, all with groups of one size, and none is given
+  back. A bank-switching scheme uses one for each of its `groups`, 3F none, and DPC+
+  two more. UA and 0840 do not go with a watcher of your own.
+- **The writing takes no emulated time**, so a part that the board would write too
+  late is in time here.
+
 ### The command channel
 
 The 6507 sends the board a byte by reading an address of the command page, and
