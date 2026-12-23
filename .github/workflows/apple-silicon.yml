@@ -6,7 +6,6 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
-    branches: [fix/apple-silicon]
 
 permissions:
   contents: read

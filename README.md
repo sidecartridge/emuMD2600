@@ -67,8 +67,8 @@ So it saves you most trips to the console, not the last one.
 #### macOS
 
 Apple's command line tools have the compiler, git, make and Python 3. The rest comes
-from [Homebrew](https://brew.sh). We test on an Intel Mac: Apple Silicon should work,
-but we have not tested it yet.
+from [Homebrew](https://brew.sh). We test on an Intel Mac, and on Apple Silicon with no
+window: nobody has told us yet how the window, the sound and a joystick go there.
 
 ```sh
 xcode-select --install
