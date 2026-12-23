@@ -88,6 +88,18 @@ def check_first_frame(tmp):
     assert v["s_colour"] == 3, v
 
 
+def check_held(tmp):
+    """Held for longer than Stella's own half second, which was the computer's:
+    a windowless run is there after any number of frames. And its options that
+    hold something from the start let go of it at frame 30, but the script does not."""
+    j, _, _ = run(tmp, "long", "10 p0 up fire\n10 console select\n", frames=6000)
+    assert set(frames_of(j).values()) == {(0xEF, 0x3D, 0x00, 0x80)}, frames_of(j)
+    j, _, _ = run(tmp, "hold", "10 p1 down\n", frames=36, args=("--", "-holdjoy0", "U"))
+    seen = [v[0] for v in frames_of(j).values()]
+    at = seen.index(0xFD)
+    assert seen == [0xED] * at + [0xFD] * (15 - at) and 29 - (j["ram"][1] - 15) == at, seen
+
+
 def check_board(tmp):
     """The board's buttons, and a variable written by its name."""
     for name, text, value in (("s_presses", "0x4d", 0x4D), ("s_presses", "-1", 2**32 - 1),
@@ -155,6 +167,7 @@ CHECKS = [
     ("the joysticks and the switches, by frame", check_inputs),
     ("each direction", check_directions),
     ("the first frame and the last", check_first_frame),
+    ("what is held for long", check_held),
     ("the board's buttons and a variable", check_board),
     ("lines that cannot be read", check_wrong),
 ]
