@@ -684,8 +684,10 @@ def cmd_run(args):
     if tv not in ("pal", "ntsc"):
         fail("which TV? Say --tv pal or --tv ntsc")
     if (args.frames or args.screenshot or args.report
-            or args.script is not None) and not args.headless:
-        fail("--frames, --screenshot, --report and --script need --headless")
+            or args.script is not None or args.trace) and not args.headless:
+        fail("--frames, --screenshot, --report, --script and --trace need --headless")
+    if args.trace_at is not None and not args.trace:
+        fail("--trace-at says what --trace FILE has")
 
     stella = stella_path(args, proj)
     warn_if_stale(stella)
@@ -706,6 +708,12 @@ def cmd_run(args):
         if os.path.exists(args.report):
             os.remove(args.report)
         cmd += ["-report", os.path.abspath(args.report)]
+    if args.trace:
+        if os.path.isfile(args.trace):  # not a pipe, which it can be
+            os.remove(args.trace)
+        cmd += ["-trace", os.path.abspath(args.trace)]
+        if args.trace_at is not None:
+            cmd += ["-traceat", args.trace_at or ","]  # an empty one is a mistake, not all
     if args.record is not None:
         if os.path.exists(args.record):
             os.remove(args.record)
@@ -718,6 +726,15 @@ def cmd_run(args):
         os.makedirs(sd, exist_ok=True)
         cmd += ["-md.sd", sd]
     options = (proj.lines("run", "options") if proj else []) + (args.option or [])
+    if args.booster:
+        booster = os.path.abspath(args.booster)
+        if not rom.endswith(".mdfw"):
+            fail("--booster goes with an app's .mdfw, not with a ROM")
+        if not os.path.isfile(booster):
+            fail("no Booster at %s" % args.booster)
+        if re.search(r"[;\n]", booster):  # they end an option
+            fail("--booster: a path with no semicolon in it, please")
+        options.append("booster=" + booster)
     if options:
         cmd += ["-md.option", "\n".join(options)]
     if args.md_verbose:
@@ -924,9 +941,15 @@ def main():
                    help="with --headless: save the last frame as a PNG")
     p.add_argument("--report", metavar="FILE",
                    help="with --headless: save what happened, as JSON")
+    p.add_argument("--trace", metavar="FILE",
+                   help="with --headless: save each access of the 6507, as text (docs/GUIDE.md)")
+    p.add_argument("--trace-at", metavar="ADDRESSES",
+                   help="with --trace: only these, as in 1FF8-1FFF,19")
     p.add_argument("--record", metavar="AVI", help="record video and sound")
     p.add_argument("--script", metavar="FILE",
                    help="with --headless: what is pressed, and when (docs/GUIDE.md)")
+    p.add_argument("--booster", metavar="MDFW",
+                   help="for an app's .mdfw: Booster's, which runs when the app goes to it")
     p.add_argument("--sd", help="for a .mdfw: folder standing in for the microSD card")
     p.add_argument("-O", "--option", action="append", metavar="KEY=VALUE",
                    help="for a .mdfw: an option of its own (repeatable)")

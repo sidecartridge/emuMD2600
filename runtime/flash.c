@@ -24,11 +24,6 @@ static bool s_flash_ready MDFW_KEEP;
 
 static const char *flash_file(void) { return mdfw_option("flash"); }
 
-/* mdfw.ini's uuid. Without one, no app is said to be the one to boot. */
-#ifndef MDFW_UUID
-#define MDFW_UUID ""
-#endif
-
 /* An entry: the key, the value's type, the value as text. */
 #define KEY_BYTES 30
 #define VALUE_BYTES 96
@@ -58,6 +53,29 @@ static void make_settings(void) {
   add_setting(&at, "TV_STANDARD", 1, mdfw_clock_hz() > 1187000u ? "NTSC" : "PAL");
 }
 
+void mdfw_runtime_flash_given(void) { s_flash_ready = true; }
+
+/* An app looks at them before it jumps: a stack in RAM, and an address in
+ * Booster's code. They are not saved: a run without Booster has none. */
+static const uint32_t s_blank[2] = {UINT32_MAX, UINT32_MAX};
+static const uint32_t s_vectors[2] = {0x20082000u, 0x10800101u};
+void mdfw_runtime_flash_booster(void) {
+  uint8_t *at = mdfw_flash + MDFW_FLASH_BOOSTER;
+  if (memcmp(at, s_blank, sizeof(s_blank)) == 0) memcpy(at, s_vectors, sizeof(s_vectors));
+}
+
+/* BOOT_FEATURE, if it is an app's: Booster has words of its own there. */
+const char *mdfw_runtime_flash_boot_app(void) {
+  const setting_t *at = (const setting_t *)(mdfw_flash + MDFW_FLASH_SETTINGS);
+  if (strncmp(at->key, MAGIC_KEY, KEY_BYTES) != 0) return NULL;
+  for (size_t i = 1; i < FLASH_SECTOR_SIZE / sizeof(*at); i++) {
+    if (strncmp(at[i].key, "BOOT_FEATURE", KEY_BYTES) != 0) continue;
+    const char *v = at[i].value;
+    return strnlen(v, VALUE_BYTES) == 36 && v[8] == '-' ? v : NULL;
+  }
+  return NULL;
+}
+
 void mdfw_runtime_flash_power_on(void) {
   if (s_flash_ready) return; /* flash keeps its contents across power-offs */
   memset(mdfw_flash, 0xFF, sizeof(mdfw_flash));
@@ -84,7 +102,11 @@ void mdfw_runtime_flash_power_off(void) {
     mdfw_log("flash: cannot write %s", path);
     return;
   }
+  uint8_t *at = mdfw_flash + MDFW_FLASH_BOOSTER;
+  const bool made = memcmp(at, s_vectors, sizeof(s_vectors)) == 0;
+  if (made) memcpy(at, s_blank, sizeof(s_blank));
   fwrite(mdfw_flash, 1, sizeof(mdfw_flash), f);
+  if (made) memcpy(at, s_vectors, sizeof(s_vectors));
   fclose(f);
 }
 

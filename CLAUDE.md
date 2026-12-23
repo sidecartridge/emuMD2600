@@ -56,14 +56,21 @@ These rules win over "Working style" below where the two differ.
 - `runtime/handover.c` stands in for a firmware's `handover_waitTrigger()`, if `tools/mdfw` finds it
   and its address in the text of `handover.h`. `tests/handover_test.c` has its checks, and
   `tests/handover/` a copy that must give way.
+- `runtime/runtime.c` runs an app and Booster on one board, each with a runtime of its own:
+  `runtime/image.h` says what one asks of the other's, and has a version to raise with any change
+  to it or to `mdfw_board_t`. `tests/images_test.c` has a check for each part, and
+  `tests/booster_test.py` runs `examples/booster`, a stand-in. Its word is in `examples/hello/rom/hello.asm`: assemble both when that changes.
 - `runtime/channel.c` calls a firmware's own `channel_captureStay()` once a stay, on core 1, with
   the pins and the cycle counter that it reads scripted. `tests/channel_test.c` has its checks.
 - `--record` is the fork's (`src/common/AviRecorder.cxx`); `tests/record_test.py` reads its AVI back.
+- `--trace` is too (`src/emucore/BusTrace.cxx`, called by `M6502.cxx`); `tests/trace_test.py` has what
+  the 6507 does in each cycle of `tests/rom/trace.asm`.
 - `tests/parts/` is a firmware that uses the flash, the card, core 1 and the radio in Stella, for
   `tests/parts_test.py`. `runtime/template/sdcard.c` stands in for a firmware's own `sdcard.c`.
 - `tests/cart/` is a firmware with banks, a command channel and an input window, for
   `tests/cart_test.py`. Its headers are those of `tests/banks/`, which say what the runtime models.
-- `tests/md2600-template/` runs that repository's own checks, at a commit, on this working tree.
+- `tests/md2600-template/` runs that repository's own checks, at a commit, on this working tree,
+  and its app with the stand-in for Booster.
 - `tests/local/` is gitignored: tests of firmwares that are not public. Nothing committed names
   them. `make check` runs what is there.
 - The code comes from EmuMD, for the Atari ST. Keep Neil Rackett's notices.

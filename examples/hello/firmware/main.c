@@ -10,14 +10,18 @@
  *   - UP restarts the board under the running console. The 6507 is asked to
  *     leave the cartridge first, and a word in RAM that the restart does not
  *     clear brings the colour back.
+ *   - DOWN does the same to go to Booster. Like every app, it looks at each start
+ *     whether Booster is to run instead.
  *   - The EMUL LED is lit while the program is served.
  */
 #include <stdio.h>
 #include <string.h>
 
 #include "hardware/gpio.h"
+#include "hardware/regs/addressmap.h"
 #include "hardware/watchdog.h"
 #include "hello_rom.h"
+#include "mdfw.h" /* poweronHostJump() */
 #include "pico/stdlib.h"
 #include "romemul.h"
 #include "settings.h"
@@ -26,6 +30,7 @@
 #define SELECT_GPIO 1u
 #define EMUL_LED_GPIO 4u
 #define UP_GPIO 22u
+#define DOWN_GPIO 31u
 
 /* Shared with the 2600 program: rom/hello.asm says what each is. */
 #define FRAME_MARK 0xE10u
@@ -48,6 +53,12 @@ typedef struct {
   uint32_t mark, colour;
 } kept_t;
 static kept_t __uninitialized_ram(s_kept);
+
+/* In a scratch register, which the watchdog's restart keeps too: this start is
+ * to go to Booster. */
+#define TO_BOOSTER_SCRATCH 1
+#define TO_BOOSTER 0x424F4F53u
+#define BOOSTER_OFFSET 0x800000u /* in the flash: its stack and its entry */
 
 /* For a run's report (mdfw.ini). */
 static uint32_t s_frames, s_presses, s_colour;
@@ -80,13 +91,35 @@ static bool button_press(button_t *b) {
   return level;
 }
 
+/* Booster is for who holds SELECT at power-on, for who asked with DOWN, and for
+ * when its settings do not say that this app is the one to run. */
+static bool booster_wanted(void) {
+  gpio_init(SELECT_GPIO);
+  gpio_pull_down(SELECT_GPIO);
+  sleep_us(10);
+  if (gpio_get(SELECT_GPIO)) return true;
+  const bool asked = watchdog_hw->scratch[TO_BOOSTER_SCRATCH] == TO_BOOSTER;
+  watchdog_hw->scratch[TO_BOOSTER_SCRATCH] = 0;
+  const char *app = settings_get("BOOT_FEATURE");
+  return asked || !app || strcmp(app, APP_UUID) != 0;
+}
+
+/* Returns if the flash has no Booster: then the app runs. */
+static void booster_enter(void) {
+  const uint32_t *booster = (const uint32_t *)(XIP_BASE + BOOSTER_OFFSET);
+  if (booster[0] == UINT32_MAX) return;
+  poweronHostJump(booster[0], booster[1]); /* a computer's; a board sets the stack and jumps */
+}
+
 int main(void) {
+  if (booster_wanted()) booster_enter();
   stdio_init_all();
   gpio_init(EMUL_LED_GPIO);
   gpio_set_dir(EMUL_LED_GPIO, GPIO_OUT);
-  button_t select, up;
+  button_t select, up, down;
   button_init(&select, SELECT_GPIO);
   button_init(&up, UP_GPIO);
+  button_init(&down, DOWN_GPIO);
 
   if (s_kept.mark == KEPT_MARK && s_kept.colour < COLOURS) {
     s_restarted = true;
@@ -117,6 +150,10 @@ int main(void) {
       s_rom[COLOUR_AT] = colours[s_colour];
     }
     if (button_press(&up)) s_rom[LEAVE_AT] = 1;
+    if (button_press(&down)) {
+      watchdog_hw->scratch[TO_BOOSTER_SCRATCH] = TO_BOOSTER;
+      s_rom[LEAVE_AT] = 1;
+    }
     if (romemul_watchTake(left)) {
       s_kept.colour = s_colour;
       s_kept.mark = KEPT_MARK;

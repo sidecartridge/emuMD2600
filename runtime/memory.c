@@ -31,9 +31,12 @@ __asm__(SECTION
         ".p2align 12\n"
         LABEL(mdfw_flash)
         LABEL(__flash_binary_start)
+        LABEL(_storage_flash_start)     /* the app's slot */
         ".space 0x800000\n"
         LABEL(_booster_app_flash_start) /* 0x800000 */
-        ".space 0x400000\n"
+        ".space 0x3C0000\n"
+        LABEL(_cyw43_firmware_flash_start) /* 0xBC0000: the radio's */
+        ".space 0x40000\n"
         LABEL(_config_flash_start)      /* 0xC00000: the apps' settings */
         ".space 0x3F5000\n"
         LABEL(_global_lookup_flash_start) /* 0xFF5000: app -> settings sector */

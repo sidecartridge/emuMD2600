@@ -23,7 +23,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 CACHE=${EMUMD2600_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/emumd2600}
 STELLA_GIT=${STELLA_GIT:-https://github.com/sidecartridge/stella.git}
 # The fork's emumd2600 branch, as this version of emuMD2600 was made for.
-STELLA_COMMIT=${STELLA_COMMIT:-9654f2c9102e2c2c7bf796fcf8c55362c4b2da5d}
+STELLA_COMMIT=${STELLA_COMMIT:-7c7626480843672e5096043c33732bc522852a30}
 # Where mdfw looks for it too (STELLA_SRC in tools/mdfw).
 SRC=${1:-$CACHE/stella-forks/${STELLA_COMMIT:0:12}}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
@@ -66,6 +66,9 @@ cd "$SRC"
 # (its make refuses a configuration older than the configure script)
 # -O2 is its default only while CXXFLAGS and CPPFLAGS are both empty
 [ config.mak -nt configure ] || CXXFLAGS="-O2 ${CXXFLAGS:-}" ./configure >&2
+# M6502.ins comes with the sources. A checkout may leave it a moment older than
+# M6502.m4, and make would then want m4 for it
+[ src/emucore/M6502.ins -nt src/emucore/M6502.m4 ] || touch src/emucore/M6502.ins
 make -j"$JOBS" >&2
 
 # What it was built from, for mdfw run to compare.

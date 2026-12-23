@@ -112,6 +112,13 @@ def ended(name, rom, mode, code, why, says=None, args=()):
         assert report["status"] == code and (says or why) in said, said
         if mode == "end":  # at that bus call, which a WSYNC can delay by a line
             assert 0 <= report["cycles"] - 99990 < 100, report["cycles"]
+            # In the middle of a frame. The ROM's start writes RSYNC, which
+            # ends a line early: the clocks of one whole run say by how much.
+            whole = run(tmp, "whole", rom)[0]
+            lost, at = (r["cycles"] * 3 - r["end"]["clock"] -
+                        228 * (sum(r["lines"]) + r["end"]["scanline"]) for r in (whole, report))
+            assert lost == at and report["end"]["scanline"] > 0, (whole["end"], report["end"])
+        assert report["cartridge"] == {"type": "MDFW", "detected": False}, report["cartridge"]
     return check
 
 

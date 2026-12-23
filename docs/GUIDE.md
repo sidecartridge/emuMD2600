@@ -53,11 +53,11 @@ says and runs that. Anything after `--` goes to Stella as it is:
 | --- | --- |
 | 0 | every frame was run |
 | 1, 2 | `mdfw` or Stella could not start: read the message |
-| 3 | the ROM is missing or is not one, or the script has a line that cannot be read |
-| 4 | the picture, the report or the recording could not be saved |
+| 3 | the ROM is missing or is not one, or the script or `--trace-at` cannot be read |
+| 4 | the picture, the report, the recording or the trace could not be saved |
 | 5 | told to quit before the last frame |
 | 6 | the emulation stopped by itself |
-| 10 | a `.mdfw`'s board jumped to Booster |
+| 10 | a `.mdfw`'s board jumped to Booster, and there was none (`--booster`) |
 | 11 | it drove the bus while the 6507 was writing |
 | 12 | its firmware failed |
 | 16 to 99 | its firmware ended the run with this code |
@@ -70,7 +70,16 @@ the caller to decide.
 `--report FILE`, with `--headless`, saves what happened as JSON: the exit
 status and why the run ended, the scanlines of each frame (the first one is
 short: the ROM had not started its picture), the console's 128 bytes of RAM
-from `$80`, and what the board said if it ended the run.
+from `$80`, and what the board said if it ended the run. `end` is where the beam
+was: the scanline, counted from the end of VSYNC as `lines` is, and the colour
+clock, 0 to 227. `cartridge` is the type that Stella played (`F8`, `4K`, or `MDFW`)
+and whether it detected it itself. To say the type, use `-- -bs F8`; a file's
+extension, as in `game.f8`, does too, and wins.
+
+A `--screenshot` is the last whole frame as the TIA drew it, with nothing of the
+frame before: 320 pixels a line, two for each of the TIA's, and 274 lines for PAL
+or 228 for NTSC. The first is scanline 32 or 23, counted as above. The colours are
+those of Stella's `standard` palette, and no version changes them without saying so.
 
 `--record FILE.avi`, with a window or without one, films the run in an AVI:
 each frame as a PNG that loses nothing, and the TIA's sound, centred on zero as
@@ -116,6 +125,53 @@ board's buttons, frame by frame:
   another controller, such as paddles.
 - **A line that cannot be read** stops the run before its first frame, with its
   number. A `.mdfw`'s firmware has started by then.
+
+## What the 6507 did
+
+`--trace FILE`, with `--headless`, writes a line for each access of the 6507 to
+its bus, in order, for a ROM and for a `.mdfw`:
+
+```sh
+tools/mdfw run --tv pal --headless --frames 20 --trace run.trace tests/rom/trace.bin
+```
+
+```
+# emumd2600 trace 1
+# cycle frame line clock kind addr value pc bank
+# reset
+...
+26 0 0 78 arg F011 00 F00F 0
+27 0 0 81 dummy 0090 B6 F00F -
+28 0 0 84 write 0090 10 F00F -
+...
+# end 39623
+```
+
+| Field | |
+| --- | --- |
+| `cycle` | the 6507's cycles from the last reset |
+| `frame`, `line`, `clock` | where the beam was at the end of that cycle. Frames start at 0, as in a script. Lines are counted from the end of VSYNC, as in the report, so VSYNC's are the last ones of a frame |
+| `kind` | `op`, an instruction's first byte; `arg`, its other bytes; `read`; `dummy`, a read that the 6507 makes and does not use; `write` |
+| `addr`, `value` | in hexadecimal, the address with the 16 bits that the program has. For a write, the 6507's value, though the cartridge may change it on the bus. `--` for a read that ended the run before its answer |
+| `pc` | the instruction that made the access; `-` for the two reads of the vector at a reset |
+| `bank` | the cartridge's at that address, as Stella numbers them: after a read, so on a hotspot the one changed to, and before a write. `-` below `$1000`, and for a `.mdfw` |
+
+- **`--trace-at 1FF8-1FFF,19`** leaves only those addresses and ranges, compared by A0
+  to A12: `1FF8` is `$FFF8` too. The TIA's mirrors are other addresses: `0000-0FFF` has them all.
+- **A line that starts with `#`** is not an access, and there may be others in time: skip
+  the ones you do not know. `# reset` is the console switched on, or off and on with
+  `-resetat`, where `cycle` starts again at 0 and `frame` goes on. A real 6507 spends
+  some cycles more there, which Stella does not have. A board that restarts leaves no
+  line, as the 6507 does not stop.
+- **`# end` counts the accesses**, however the run ended. A file without it was cut: a
+  crash, `--timeout`, or a disk that filled up, which ends the run with status 4. A run
+  that could not start has no file.
+- **Everything is some 400 KB a frame**, and there is no limit.
+- **Every cycle is a line**, but for those that WSYNC stops the 6507: the read at which
+  it stops is one, in the cycle that answers it. **INC and the like** write twice, first what they read: both are `write`.
+  An undocumented NOP that reads memory has a `read`.
+- **A program that sends no VSYNC** has its frames cut by Stella, some 360 lines each, and
+  late if it does not touch the TIA either: there, go by `cycle` and `clock`.
 
 ## Building your firmware
 
@@ -190,6 +246,7 @@ UP reboots the example, so its `s_presses` counts from 0 again.
 | --- | --- |
 | `-O KEY=VALUE` | an option of the `.mdfw`'s own; repeat it for more |
 | `--sd DIR` | the folder that is its microSD card; without it there is no card |
+| `--booster FILE.mdfw` | Booster's image, which starts when the app goes to it: see [Booster and an app](#booster-and-an-app) |
 | `-V` | show its debug output |
 
 These options are the runtime's:
@@ -236,7 +293,7 @@ time. `runtime/turns.h` has the rules.
 | --- | --- |
 | Flash | 16 MB at `XIP_BASE`, blank unless `flash=` says otherwise. The chip's address `0x10000000` is not there on a computer: read through `XIP_BASE` |
 | Booster's settings | made if the flash has none: `BOOT_FEATURE` is `mdfw.ini`'s `uuid`, `TV_STANDARD` is `--tv`'s |
-| A jump to Booster | the run ends with status 10. In a build for a computer the app calls `poweronHostJump(stackTop, resetHandler)`, which the runtime has |
+| A jump to Booster | the run ends with status 10, or Booster starts if there is one (`--booster`). In a build for a computer the app calls `poweronHostJump(stackTop, resetHandler)`, which the runtime has |
 | Pins | all 48, low unless driven, pulled up or pressed. The port's have what is on the bus |
 | Buttons | SELECT (GPIO 1), UP (22) and DOWN (31), high while pressed, by reads and by the interrupts of their edges |
 | LEDs | each change of EMUL (GPIO 4) and VOL (5) is in the log with its time; the report has `mdfw.emul_led` and `mdfw.emul_led_changes`, and the same for `vol` |
@@ -247,10 +304,46 @@ scratch registers and noise in `__uninitialized_ram`. The board runs alone until
 it serves, for up to 2 seconds, and then the 6507 starts.
 
 **`watchdog_reboot()`** keeps `__uninitialized_ram` and the scratch registers
-(but 4, which the SDK clears), and the 6507 runs on. The board drives nothing for 8 ms, the longest measured on
-the console, so a program that is still reading the cartridge runs wild, as it
-would there. The example leaves the cartridge first, and
+(but 4, which the SDK clears), and the 6507 runs on. The board drives nothing for 8 ms, the model's one value: a
+start on the board may take less, or more. A program that is still reading the
+cartridge runs wild, as it would there, and the report's `mdfw.dark_reads`, the
+6507's reads of a cartridge that served nothing, is not 0. The example leaves the cartridge first, and
 `examples/hello/mdfw-fails.ini` builds one that comes back too soon.
+
+### Booster and an app
+
+```sh
+make -C examples/booster          # a stand-in for Booster, and the example app
+tools/mdfw run --tv pal --headless --frames 300 -O down=1000 -O launch=500 \
+    --booster examples/booster/build/booster.mdfw examples/hello/build/hello.mdfw
+```
+
+Each is a `.mdfw` of its own, built with the same emuMD2600. As in the board's
+flash, the app is in the slot: **every start of the board starts the app**, and its
+own check at power-on decides whether to jump to Booster. Booster's reboot starts the
+app again.
+
+- **What goes from one to the other** is the flash, the scratch registers, a watchdog
+  that counts, the buttons, the random numbers and the microSD card. Never RAM: `__uninitialized_ram` is noise after the other one ran.
+- **The app is the `.mdfw` that you gave.** What Booster copies to the slot is not
+  run. If it leaves another app's uuid in `BOOT_FEATURE`, the run ends with status 12
+  and says which.
+- **The flash** gets a Booster that an app can find at `0x800000`, a stack and an
+  entry, if it has none there (`flash_save=1` leaves them out). The settings that are made choose the app, so to
+  begin in Booster hold SELECT: `-O select=0+100`.
+- **The report** has Booster's `[variables]` as `booster.NAME`, for `set` in a script
+  too; `mdfw.in_booster`, 1 while it runs; and `mdfw.changes`, how many times one
+  followed the other since power-on. An image's variables stay as it left them while
+  the other one runs.
+
+[`examples/booster`](../examples/booster) is the stand-in, for the tests of your
+app: one screen, and no card, network or list. UP launches the app. Its options:
+
+| `-O` | |
+| --- | --- |
+| `launch=MS` | launch it that long after each start of the stand-in |
+| `app=UUID` | launch another app: the run has to end with 12 |
+| `wait=N` | how long the 6507 stays away at a launch; 4 is too short for the board |
 
 ### The microSD card
 
@@ -424,9 +517,8 @@ report =
   `banks_setPageWork()` are replaced by the runtime's, because their loops only
   work on real pins. So a pass here says nothing about those loops or their
   timing.
-- **Schemes.** F8, F6, F4, EF, DF, BF, JANE and F0. `banks_start()` returns
-  false for the others (RAM on the cartridge, slices, hotspots with A12 low, FE,
-  DPC+), and the log says why.
+- **Schemes.** Those of the table below. `banks_start()` returns false for one that
+  the board would not start either, and the log says why.
 - **The switch** is in time for the hotspot's own read: without the mask the 6507
   gets the new bank's byte there, as on the board.
 - **The drive mask.** With `VCSROM_MASK` an entry has the byte in bits 0-7 and
@@ -439,6 +531,28 @@ report =
 - **Alignment** is checked only to 4 KB, all that a computer guarantees. With the
   mask the board needs 8 KB, so a bank that `romemul_start()` accepts here may be
   refused there.
+
+| Scheme | In its `BankScheme` | What the board does, and Stella may not |
+| --- | --- | --- |
+| F8, F6, F4, EF, DF, BF, JANE | `groups` of hotspots | |
+| F0 | `counter` | |
+| UA, 0840 | `lowMask`: hotspots with A12 low | Of a run of accesses outside the cartridge, only the first address is seen |
+| F8SC, F6SC, F4SC, EFSC, DFSC, FA, CV | `ramSize`, `ramWrite`, `ramRead` | A read of the write port writes the byte that the bus has. Of two accesses to it in a row, at two addresses, only the second writes |
+| E0 | `quarters`, `groups` | |
+| 3F | `quarters`, `valueAddr` | Only `$003F` switches, and a read of it does too |
+| FE | `valueAddr`, `valueNext`, `valueShift`, `valueXor` | |
+| DPC+ | `dpc`, `regWrite`, `regWriteSize`; `banks_setDisplay()` before `banks_start()` | Only `DFxDATA`, `DFxLOW`, `DFxHI`, `DFxWRITE` and `DFxPUSH`. No ARM code, no fast fetch. Two writes in a row are as with RAM |
+
+- **The page work and the command channel** go only with the first row: the other
+  schemes' loops call neither.
+- **With RAM, E0, 3F, FE and DPC+** the firmware needs `VCSROM_MASK`. It leaves
+  undriven the addresses that the 6507 writes, and fills the RAM's read port in
+  every bank before `banks_start()`.
+- **With slices** (E0, 3F) the firmware gives a 4 KB frame for each slice, not a
+  bank. Frame *n* has slice *n* in every quarter that switches, and the last slice
+  in the others.
+- **Their counters** can go in the report too: `vcsromSuperchip.writes` and
+  `.rejects`, and `vcsromDpc.reads`, `.writes`, `.ignored` and `.rejects`.
 
 ### The command channel
 

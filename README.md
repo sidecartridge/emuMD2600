@@ -42,13 +42,14 @@ a run needs no window, so it can be a test that runs by itself.
 | | |
 | --- | --- |
 | Serving a ROM | 4 KB, changed live by the firmware, PAL and NTSC |
-| Bank switching | F8, F6, F4, EF, DF, BF, JANE and F0 |
+| Bank switching | F8, F6, F4, EF, DF, BF, JANE, F0, UA, 0840, E0, 3F and FE; the Superchip, FA and CV, with RAM; DPC+ without its ARM code |
 | Command channel | the 6507 sends the board bytes, and what the joysticks and switches do |
+| Booster | the way from your app to Booster and back, on one board: with [a stand-in](docs/GUIDE.md#booster-and-an-app), or your own build |
 | The board | both cores, 16 MB of flash, SELECT, UP and DOWN, both LEDs, reboots |
 | microSD card | a folder of your computer |
 | Wi-Fi | the firmware's own lwIP code, through your computer's network |
 | Bluetooth controllers | Bluepad32, with pads that a script plays |
-| Tests | runs with no window, scripts of what is pressed, screenshots, films with sound, and reports of the console's RAM and your firmware's variables |
+| Tests | runs with no window, scripts of what is pressed, screenshots, films with sound, a trace of every access of the 6507, and reports of the console's RAM and your firmware's variables |
 
 ## What a pass does not prove
 
@@ -176,6 +177,7 @@ Claude Code. It is plain Markdown: point any other agent to the file.
 | In the guide | |
 | --- | --- |
 | [Running a ROM](docs/GUIDE.md#running-a-rom) | options, exit statuses, films, [scripts](docs/GUIDE.md#a-script-of-what-is-pressed) |
+| [What the 6507 did](docs/GUIDE.md#what-the-6507-did) | the trace, for a ROM or for your firmware |
 | [The board](docs/GUIDE.md#the-board) | pins, buttons, flash, reboots, [the microSD card](docs/GUIDE.md#the-microsd-card) |
 | [Time](docs/GUIDE.md#time) | how the 6507 and the two cores take turns |
 | [Wi-Fi](docs/GUIDE.md#wi-fi) and [Bluetooth](docs/GUIDE.md#bluetooth-controllers) | how to turn them on, and make them fail |
