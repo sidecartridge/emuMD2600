@@ -11,6 +11,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import time
 
 from plugin_test import probe
 from run_test import HERE, MDFW, ROM, check_all, png
@@ -102,6 +103,133 @@ def check_beam(tmp):
     assert [(r[1], r[2]) for r in ends] == list(enumerate(lines)), ends
 
 
+def rom_of(tmp, name, code, at=()):
+    """A 4 KB ROM with some bytes at $F000, and others where `at` says."""
+    rom = bytearray(4096)
+    rom[:len(code)] = code
+    for address, data in at:
+        rom[address - 0xF000:address - 0xF000 + len(data)] = data
+    rom[0xFFC:] = b"\x00\xf0\x00\xf0"
+    path = os.path.join(tmp, name)
+    with open(path, "wb") as f:
+        f.write(rom)
+    return path
+
+
+# The opcodes that do not jump nor stop the 6507, the undocumented ones too but
+# for five stores whose address depends on their data: how they get to their
+# operand, and if they read it, write it, or modify it.
+MODES = """
+imm r A9 A2 A0 69 E9 C9 E0 C0 29 09 49 0B 2B 4B 6B 8B AB CB EB 80 82 89 C2 E2
+zp r A5 A6 A4 65 E5 C5 E4 C4 25 05 45 24 A7 04 44 64
+zp w 85 86 84 87
+zp m E6 C6 06 26 46 66 07 27 47 67 C7 E7
+zpx r B5 B4 75 F5 D5 35 15 55 14 34 54 74 D4 F4
+zpx w 95 94
+zpx m F6 D6 16 36 56 76 17 37 57 77 D7 F7
+zpy r B6 B7
+zpy w 96 97
+abs r AD AE AC 6D ED CD EC CC 2D 0D 4D 2C AF 0C
+abs w 8D 8E 8C 8F
+abs m EE CE 0E 2E 4E 6E 0F 2F 4F 6F CF EF
+absx r BD BC 7D FD DD 3D 1D 5D 1C 3C 5C 7C DC FC
+absx w 9D
+absx m FE DE 1E 3E 5E 7E 1F 3F 5F 7F DF FF
+absy r B9 BE 79 F9 D9 39 19 59 BF BB
+absy w 99
+absy m 1B 3B 5B 7B DB FB
+indx r A1 61 E1 C1 21 01 41 A3
+indx w 81 83
+indx m 03 23 43 63 C3 E3
+indy r B1 71 F1 D1 31 11 51 B3
+indy w 91
+indy m 13 33 53 73 D3 F3
+imp - 0A 2A 4A 6A 18 38 58 78 B8 D8 F8 AA A8 8A 98 BA 9A E8 C8 CA 88 EA 1A 3A 5A 7A DA FA
+push - 48 08
+pull - 68 28
+"""
+
+
+def check_opcodes(tmp):
+    """Each of them against what the 6507 puts on its bus. The second X and Y
+    cross pages, and go round the end of page 0."""
+    for x, y in ((0x10, 0x08), (0x30, 0xF0)):
+        # $F0 points to the cartridge, to read, and $F2 to the RAM.
+        code = bytearray(b"\xa2\xff\x9a\xa9\xd8\x85\xf0\x85\xf2\xa9\xf1\x85\xf1\xa9\x00\x85\xf3")
+        want, named = [], {}
+        for mode, does, *opcodes in map(str.split, MODES.strip().split("\n")):
+            for opcode in opcodes:
+                if mode in ("push", "pull"):
+                    code += b"\xa2\xff\x9a"
+                code += bytes((0xA2, x, 0xA0, y))
+                pc, cart, far = 0xF000 + len(code), does == "r", []
+                base, pointer = 0xF1D8 if cart else 0x00D8, 0xF0 if cart else 0xF2
+                index = x if mode in ("zpx", "absx") else y
+                if mode in ("imp", "push", "pull"):
+                    args, at = (), None
+                    far.append(("dummy", pc + 1))
+                    far += {"imp": [], "push": [("write", 0x1FF)],
+                            "pull": [("dummy", 0x1FF), ("read", 0x100)]}[mode]
+                elif mode == "imm":
+                    args, at = (0,), None
+                elif mode[:2] == "zp":
+                    args, at = (0xD8,), 0xD8
+                    if mode != "zp":
+                        far, at = [("dummy", 0xD8)], (0xD8 + index) & 0xFF
+                elif mode == "indx":
+                    args, at = ((pointer - x) & 0xFF,), base
+                    far = [("dummy", args[0]), ("read", pointer), ("read", pointer + 1)]
+                else:
+                    args, at = (base & 0xFF, base >> 8), base
+                    if mode == "indy":
+                        args, far = (pointer,), [("read", pointer), ("read", pointer + 1)]
+                    if mode != "abs":
+                        at, before = base + index, base & 0xFF00 | (base + index) & 0xFF
+                        if not cart or before != at:
+                            far.append(("dummy", before))
+                if at is not None:
+                    far += [(kind, at) for kind in {"r": ("read",), "w": ("write",),
+                                                    "m": ("read", "write", "write")}[does]]
+                code += bytes((int(opcode, 16), *args))
+                want += [("op", pc)] + [("arg", pc + 1 + i) for i in range(len(args))] + far
+                named[pc] = opcode
+        end = 0xF000 + len(code)
+        rows = run(tmp, "ops%02x" % x, rom_of(tmp, "ops%02x.bin" % x, code + bytes((
+            0x4C, end & 0xFF, end >> 8))), frames=1)[0]
+        got = [(r[4], int(r[5], 16), named[int(r[7], 16)]) for r in rows[2:]
+               if int(r[7], 16) in named]
+        pcs, i = sorted(named), -1
+        for n, (kind, address) in enumerate(want):
+            i += kind == "op"
+            assert got[n] == (kind, address, named[pcs[i]]), (n, "%04X" % address, kind, got[n])
+        assert len(got) == len(want), (len(got), len(want))
+
+
+def check_rsync(tmp):
+    """RSYNC ends its line at once: 3 clocks later the beam is in the next."""
+    code = b"\xa9\x02\x85\x02" + b"\xea" * 8 + b"\x85\x03" + b"\xea" * 90 + b"\x4c\x00\xf0"
+    rows = run(tmp, "rsync", rom_of(tmp, "rsync.bin", code), frames=1)[0]
+    seen = 0
+    for one, two in zip(rows[1:], rows[2:]):
+        beam = one[2] * 228 + one[3] + 3
+        if one[4:6] == ("write", "0003"):
+            beam, seen = (one[2] + 1) * 228, seen + 1
+        if one[4:6] != ("write", "0002") and one[1] == two[1]:
+            assert two[2] * 228 + two[3] == beam, (one, two)
+    assert seen > 10, seen
+
+
+def check_frame_inside(tmp):
+    """LSR's first write leaves VSYNC on and its second ends it, or its first
+    does and the second is in the next frame: never the old frame and the new line."""
+    for first in (0x02, 0x01):
+        code = bytes((0xA2, 0, 0xA9, 2, 0x85, 2, 0x85, 0, 0x85, 2, 0x85, 2, 0x85, 2,
+                      0xA9, 0, 0x46, 0, 0x85, 0, 0x85, 2, 0xCA, 0xD0, 0xFB, 0x4C, 0, 0xF0))
+        rows, report, _, _ = run(tmp, "lsr", rom_of(tmp, "lsr.bin", code), frames=4)
+        beam = [(r[1], r[2], r[3]) for r in rows]
+        assert beam == sorted(beam), next(p for p in zip(beam, beam[1:]) if p[0] > p[1])
+
+
 def check_no_vsync(tmp):
     """A program with no VSYNC: Stella ends the frames, when it runs the TIA. The
     cycles go on one by one, and the clocks with them."""
@@ -118,7 +246,9 @@ def check_where(tmp):
     every = run(tmp, "all", TRACE)[0]
     for i, (at, wanted) in enumerate((("1FF8", lambda a: a == 0x1FF8),
                                       ("fff8-FFFF,19", lambda a: a >= 0x1FF8 or a == 0x19),
-                                      ("0000-0FFF", lambda a: a < 0x1000))):
+                                      ("0000-0FFF", lambda a: a < 0x1000),
+                                      ("1FF8-2019", lambda a: a >= 0x1FF8 or a <= 0x19),
+                                      ("1000-3000", lambda a: True))):
         rows = run(tmp, "at%d" % i, TRACE, "--trace-at", at)[0]
         assert rows and rows == [r for r in every if wanted(int(r[5], 16) & 0x1FFF)], at
 
@@ -145,6 +275,16 @@ def check_bank(tmp):
     rows = run(tmp, "poke", poke, frames=2)[0]
     assert [(r[4], r[8]) for r in rows[4:8]] == [("arg", "1"), ("write", "1"), ("op", "0"),
                                                  ("arg", "0")], rows[:8]
+    # E0 has a bank for each part of the cartridge, and the last one is fixed.
+    parts = [bytes((n,)) * 1024 for n in range(8)]
+    code = b"\x2c\xe3\xff\xad\x00\xf0\x2c\xe5\xff\xad\x00\xf0\x4c\x0c\xfc"
+    parts[7] = (code + bytes(1024))[:1020] + b"\x00\xfc\x00\xfc"
+    rom = os.path.join(tmp, "parts.e0")
+    with open(rom, "wb") as f:
+        f.write(b"".join(parts))
+    rows = run(tmp, "parts", rom, frames=2)[0]
+    assert [(r[6], r[8]) for r in rows if r[5] == "F000"] == [("03", "3"), ("05", "5")]
+    assert {r[8] for r in rows if r[4] in ("op", "arg")} == {"7"}
 
 
 def check_reset(tmp):
@@ -190,13 +330,29 @@ def check_ended(tmp):
     assert rows_of(path)[-1][4:8] == ("write", "F700", "5A", "F03A"), rows_of(path)[-1]
     path, _ = run(tmp, "read", probe(tmp), "-O", "rom=" + BARS, "-O", "mode=end", status=16)
     assert rows_of(path)[-1][6] == "--", rows_of(path)[-1]
+    path, _ = run(tmp, "stop", rom_of(tmp, "stop.bin", b"\xea\x02"), status=6)
+    assert rows_of(path)[-1][4:7] == ("op", "F001", "02"), rows_of(path)[-1]
+    path = os.path.join(tmp, "quit.trace")
+    p = subprocess.Popen([MDFW, "run", *STELLA, "--headless", "--tv", "pal", "--frames", "100000000",
+                          "--timeout", "60", "--trace", path, "--trace-at", "2", TRACE],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                         preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+    while p.poll() is None and not (os.path.exists(path) and os.path.getsize(path) > 10000):
+        time.sleep(0.1)
+    os.killpg(p.pid, signal.SIGINT)
+    assert p.wait() == 5 and rows_of(path), p.returncode
 
 
 def check_wrong(tmp):
     for i, at in enumerate(("", "1FF8-", "2000g", "12345", "1FFF-1FF8", "19,,20", "0x19", "19,")):
         _, said = run(tmp, "wrong%d" % i, TRACE, "--trace-at", at, status=3)
         assert "the trace's addresses" in said, said
-    _, said = run(tmp, "nowhere/x", TRACE, "--timeout", "60", status=4)
+    for name in ("nowhere/x", "."):
+        path = os.path.join(tmp, name)
+        r = subprocess.run([MDFW, "run", *STELLA, "--headless", "--tv", "pal", "--trace", path, TRACE],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert r.returncode == 4, r.stdout
+        said = r.stdout
     assert "could not write the trace" in said, said
     r = subprocess.run([MDFW, "run", *STELLA, "--headless", "--tv", "pal", "--trace-at", "19", TRACE],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -223,7 +379,10 @@ def check_full(tmp):
 
 CHECKS = [
     ("each cycle of a ROM's start", check_start),
+    ("each opcode", check_opcodes),
     ("the beam, as the report counts", check_beam),
+    ("RSYNC", check_rsync),
+    ("a frame that ends inside an instruction", check_frame_inside),
     ("a program with no VSYNC", check_no_vsync),
     ("some addresses", check_where),
     ("the bank", check_bank),

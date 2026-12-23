@@ -152,9 +152,9 @@ tools/mdfw run --tv pal --headless --frames 20 --trace run.trace tests/rom/trace
 | `cycle` | the 6507's cycles from the last reset |
 | `frame`, `line`, `clock` | where the beam was at the end of that cycle. Frames start at 0, as in a script. Lines are counted from the end of VSYNC, as in the report, so VSYNC's are the last ones of a frame |
 | `kind` | `op`, an instruction's first byte; `arg`, its other bytes; `read`; `dummy`, a read that the 6507 makes and does not use; `write` |
-| `addr`, `value` | in hexadecimal, the address with the 16 bits that the program has. `--` for a read that ended the run before its answer |
+| `addr`, `value` | in hexadecimal, the address with the 16 bits that the program has. For a write, the 6507's value, though the cartridge may change it on the bus. `--` for a read that ended the run before its answer |
 | `pc` | the instruction that made the access; `-` for the two reads of the vector at a reset |
-| `bank` | the one that answered a read, so after the change on a hotspot; for a write, the one before it. `-` below `$1000`, and for a `.mdfw` |
+| `bank` | the cartridge's at that address, as Stella numbers them: after a read, so on a hotspot the one changed to, and before a write. `-` below `$1000`, and for a `.mdfw` |
 
 - **`--trace-at 1FF8-1FFF,19`** leaves only those addresses and ranges, compared by A0
   to A12: `1FF8` is `$FFF8` too. The TIA's mirrors are other addresses: `0000-0FFF` has them all.
@@ -169,6 +169,7 @@ tools/mdfw run --tv pal --headless --frames 20 --trace run.trace tests/rom/trace
 - **Everything is some 400 KB a frame**, and there is no limit.
 - **Every cycle is a line**, but for those that WSYNC stops the 6507: the read at which
   it stops is one, in the cycle that answers it. **INC and the like** write twice, first what they read: both are `write`.
+  An undocumented NOP that reads memory has a `read`.
 - **A program that sends no VSYNC** has its frames cut by Stella, some 360 lines each, and
   late if it does not touch the TIA either: there, go by `cycle` and `clock`.
 

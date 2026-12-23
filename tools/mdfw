@@ -709,7 +709,7 @@ def cmd_run(args):
             os.remove(args.report)
         cmd += ["-report", os.path.abspath(args.report)]
     if args.trace:
-        if os.path.exists(args.trace):
+        if os.path.isfile(args.trace):  # not a pipe, which it can be
             os.remove(args.trace)
         cmd += ["-trace", os.path.abspath(args.trace)]
         if args.trace_at is not None:
