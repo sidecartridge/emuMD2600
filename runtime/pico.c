@@ -116,29 +116,28 @@ uint32_t clock_get_hz(enum clock_index clk_index) {
   }
 }
 
-/* Its scratch registers survive a reboot (MDFW_KEEP), not a power cycle. */
-static watchdog_hw_t s_watchdog MDFW_KEEP;
-watchdog_hw_t *watchdog_hw = &s_watchdog;
+/* Its scratch registers survive a reboot (mdfw_board), not a power cycle. */
+watchdog_hw_t *watchdog_hw;
 #define REASON_TIMER 1u
 #define REASON_FORCE 2u
 
 void watchdog_reboot(uint32_t pc, uint32_t sp, uint32_t delay_ms) {
   (void)sp;
   if (pc) mdfw_log("watchdog_reboot(0x%x): a start at an address is not modelled, the app starts", (unsigned)pc);
-  s_watchdog.scratch[4] = 0; /* as the SDK does: it tells the boot ROM where to start */
+  watchdog_hw->scratch[4] = 0; /* as the SDK does: it tells the boot ROM where to start */
   mdfw_runtime_reboot(delay_ms);
 }
 void watchdog_update(void) { mdfw_runtime_reboot_later(); }
 
 void mdfw_runtime_watchdog_fired(bool by_timer) {
-  s_watchdog.reason = by_timer ? REASON_TIMER : REASON_FORCE;
+  watchdog_hw->reason = by_timer ? REASON_TIMER : REASON_FORCE;
 }
-bool watchdog_caused_reboot(void) { return s_watchdog.reason != 0; }
+bool watchdog_caused_reboot(void) { return watchdog_hw->reason != 0; }
 
 /* A power cycle, rather than the reboot that follows watchdog_reboot. */
 void mdfw_runtime_watchdog_power_on(bool cold) {
-  if (!cold) return;
-  memset(&s_watchdog, 0, sizeof(s_watchdog));
+  watchdog_hw = &mdfw_board->watchdog;
+  if (cold) memset(watchdog_hw, 0, sizeof(*watchdog_hw));
 }
 
 void pico_get_unique_board_id(pico_unique_board_id_t *id_out) {
@@ -165,11 +164,10 @@ void pico_get_unique_board_id_string(char *id_out, uint len) {
 }
 
 /* From the run's seed (SplitMix64), and going on across a reboot. */
-static uint64_t s_random MDFW_KEEP;
-void mdfw_runtime_random_seed(uint32_t seed) { s_random = seed; }
+void mdfw_runtime_random_seed(uint32_t seed) { mdfw_board->random = seed; }
 
 uint64_t get_rand_64(void) {
-  uint64_t z = (s_random += 0x9E3779B97F4A7C15u);
+  uint64_t z = (mdfw_board->random += 0x9E3779B97F4A7C15u);
   z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9u;
   z = (z ^ (z >> 27)) * 0x94D049BB133111EBu;
   return z ^ (z >> 31);

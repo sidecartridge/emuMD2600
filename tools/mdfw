@@ -718,6 +718,15 @@ def cmd_run(args):
         os.makedirs(sd, exist_ok=True)
         cmd += ["-md.sd", sd]
     options = (proj.lines("run", "options") if proj else []) + (args.option or [])
+    if args.booster:
+        booster = os.path.abspath(args.booster)
+        if not rom.endswith(".mdfw"):
+            fail("--booster goes with an app's .mdfw, not with a ROM")
+        if not os.path.isfile(booster):
+            fail("no Booster at %s" % args.booster)
+        if re.search(r"[;\n]", booster):  # they end an option
+            fail("--booster: a path with no semicolon in it, please")
+        options.append("booster=" + booster)
     if options:
         cmd += ["-md.option", "\n".join(options)]
     if args.md_verbose:
@@ -927,6 +936,8 @@ def main():
     p.add_argument("--record", metavar="AVI", help="record video and sound")
     p.add_argument("--script", metavar="FILE",
                    help="with --headless: what is pressed, and when (docs/GUIDE.md)")
+    p.add_argument("--booster", metavar="MDFW",
+                   help="for an app's .mdfw: Booster's, which runs when the app goes to it")
     p.add_argument("--sd", help="for a .mdfw: folder standing in for the microSD card")
     p.add_argument("-O", "--option", action="append", metavar="KEY=VALUE",
                    help="for a .mdfw: an option of its own (repeatable)")

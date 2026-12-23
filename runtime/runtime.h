@@ -10,7 +10,40 @@
 #include <stdint.h>
 
 #include <stdbool.h>
+#include <stddef.h>
 
+#include "emumd2600_plugin.h"
+#include "hardware/watchdog.h"
+
+/* What the board has whichever image runs, an app's or Booster's (image.h).
+ * It outlives a reboot. */
+typedef struct {
+  uint8_t on;
+  uint32_t changes;
+} mdfw_led_t;
+typedef struct {
+  uint64_t cycle; /* turns.h's clock */
+  uint64_t ahead; /* it is the emulator's plus this: the board is powered on
+                   * before the 6507 starts */
+  uint64_t random;
+  watchdog_hw_t watchdog;
+  mdfw_led_t leds[2]; /* EMUL, VOL: reported, and counted from power-on */
+  uint8_t buttons;    /* held by a run's script: SELECT 1, UP 2, DOWN 4. A
+                       * finger stays there when the power goes */
+  /* The rest is for the report, from power-on. */
+  uint64_t contentions;
+  uint64_t served;     /* a hash of every cycle and its answer */
+  uint32_t dark_reads; /* the 6507's reads of a cartridge that serves nothing */
+  uint8_t in_booster;  /* Booster runs */
+  uint32_t changes;    /* from an image to the other */
+  const char *app_uuid;
+} mdfw_board_t;
+extern mdfw_board_t *mdfw_board; /* runtime.c */
+
+/* mdfw.ini's uuid. Without one, no app is said to be the one to boot. */
+#ifndef MDFW_UUID
+#define MDFW_UUID ""
+#endif
 
 void mdfw_runtime_reboot(uint32_t delay_ms);
 void mdfw_runtime_reboot_later(void);
@@ -48,12 +81,6 @@ bool mdfw_runtime_ram_incomplete(void);     /* it could not save it all */
 void mdfw_runtime_print(const char *text); /* the debug UART */
 
 /* pins.c. Times are in us from power-on, which a reboot does not change. */
-typedef struct {
-  uint8_t on;
-  uint32_t changes;
-} mdfw_led_t;
-extern mdfw_led_t mdfw_leds[2]; /* EMUL, VOL */
-extern uint8_t mdfw_buttons;    /* held by a script: SELECT 1, UP 2, DOWN 4 */
 uint64_t mdfw_powered_us(void); /* turns.c */
 void mdfw_runtime_pins_power_on(bool cold);
 void mdfw_runtime_pins_reset(void);
@@ -64,6 +91,11 @@ bool mdfw_runtime_pins_irq(void);      /* true if a handler was called */
 void mdfw_runtime_watchdog_power_on(bool cold);
 void mdfw_runtime_flash_power_on(void);
 void mdfw_runtime_flash_power_off(void);
+/* For two images (image.h): it came from the other one; Booster's first words,
+ * if it has none; and the app to boot, NULL if that is none. */
+void mdfw_runtime_flash_given(void);
+void mdfw_runtime_flash_booster(void);
+const char *mdfw_runtime_flash_boot_app(void);
 void mdfw_runtime_fatfs_reset(void);
 void mdfw_runtime_multicore_stop(void);
 
@@ -81,7 +113,6 @@ void mdfw_runtime_wifi_power_off(void);
 void mdfw_runtime_bt_poll(void);
 void mdfw_runtime_bt_power_off(void);
 
-#include <stddef.h>
 void *mdfw_hostdir_open(const char *path);
 void mdfw_hostdir_close(void *d);
 void mdfw_hostdir_rewind(void *d);

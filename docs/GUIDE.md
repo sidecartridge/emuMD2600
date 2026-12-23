@@ -57,7 +57,7 @@ says and runs that. Anything after `--` goes to Stella as it is:
 | 4 | the picture, the report or the recording could not be saved |
 | 5 | told to quit before the last frame |
 | 6 | the emulation stopped by itself |
-| 10 | a `.mdfw`'s board jumped to Booster |
+| 10 | a `.mdfw`'s board jumped to Booster, and there was none (`--booster`) |
 | 11 | it drove the bus while the 6507 was writing |
 | 12 | its firmware failed |
 | 16 to 99 | its firmware ended the run with this code |
@@ -190,6 +190,7 @@ UP reboots the example, so its `s_presses` counts from 0 again.
 | --- | --- |
 | `-O KEY=VALUE` | an option of the `.mdfw`'s own; repeat it for more |
 | `--sd DIR` | the folder that is its microSD card; without it there is no card |
+| `--booster FILE.mdfw` | Booster's image, which starts when the app goes to it: see [Booster and an app](#booster-and-an-app) |
 | `-V` | show its debug output |
 
 These options are the runtime's:
@@ -236,7 +237,7 @@ time. `runtime/turns.h` has the rules.
 | --- | --- |
 | Flash | 16 MB at `XIP_BASE`, blank unless `flash=` says otherwise. The chip's address `0x10000000` is not there on a computer: read through `XIP_BASE` |
 | Booster's settings | made if the flash has none: `BOOT_FEATURE` is `mdfw.ini`'s `uuid`, `TV_STANDARD` is `--tv`'s |
-| A jump to Booster | the run ends with status 10. In a build for a computer the app calls `poweronHostJump(stackTop, resetHandler)`, which the runtime has |
+| A jump to Booster | the run ends with status 10, or Booster starts if there is one (`--booster`). In a build for a computer the app calls `poweronHostJump(stackTop, resetHandler)`, which the runtime has |
 | Pins | all 48, low unless driven, pulled up or pressed. The port's have what is on the bus |
 | Buttons | SELECT (GPIO 1), UP (22) and DOWN (31), high while pressed, by reads and by the interrupts of their edges |
 | LEDs | each change of EMUL (GPIO 4) and VOL (5) is in the log with its time; the report has `mdfw.emul_led` and `mdfw.emul_led_changes`, and the same for `vol` |
@@ -247,10 +248,46 @@ scratch registers and noise in `__uninitialized_ram`. The board runs alone until
 it serves, for up to 2 seconds, and then the 6507 starts.
 
 **`watchdog_reboot()`** keeps `__uninitialized_ram` and the scratch registers
-(but 4, which the SDK clears), and the 6507 runs on. The board drives nothing for 8 ms, the longest measured on
-the console, so a program that is still reading the cartridge runs wild, as it
-would there. The example leaves the cartridge first, and
+(but 4, which the SDK clears), and the 6507 runs on. The board drives nothing for 8 ms, the model's one value: a
+start on the board may take less, or more. A program that is still reading the
+cartridge runs wild, as it would there, and the report's `mdfw.dark_reads`, the
+6507's reads of a cartridge that served nothing, is not 0. The example leaves the cartridge first, and
 `examples/hello/mdfw-fails.ini` builds one that comes back too soon.
+
+### Booster and an app
+
+```sh
+make -C examples/booster          # a stand-in for Booster, and the example app
+tools/mdfw run --tv pal --headless --frames 300 -O down=1000 -O launch=500 \
+    --booster examples/booster/build/booster.mdfw examples/hello/build/hello.mdfw
+```
+
+Each is a `.mdfw` of its own, built with the same emuMD2600. As in the board's
+flash, the app is in the slot: **every start of the board starts the app**, and its
+own check at power-on decides whether to jump to Booster. Booster's reboot starts the
+app again.
+
+- **What goes from one to the other** is the flash, the scratch registers and the
+  microSD card. Never RAM: `__uninitialized_ram` is noise after the other one ran.
+- **The app is the `.mdfw` that you gave.** What Booster copies to the slot is not
+  run. If it leaves another app's uuid in `BOOT_FEATURE`, the run ends with status 12
+  and says which.
+- **The flash** gets a Booster that an app can find at `0x800000`, a stack and an
+  entry, if it has none there. The settings that are made choose the app, so to
+  begin in Booster hold SELECT: `-O select=0+100`.
+- **The report** has Booster's `[variables]` as `booster.NAME`, for `set` in a script
+  too; `mdfw.in_booster`, 1 while it runs; and `mdfw.changes`, how many times one
+  followed the other since power-on. An image's variables stay as it left them while
+  the other one runs.
+
+[`examples/booster`](../examples/booster) is the stand-in, for the tests of your
+app: one screen, and no card, network or list. UP launches the app. Its options:
+
+| `-O` | |
+| --- | --- |
+| `launch=MS` | launch it that long after each start of the stand-in |
+| `app=UUID` | launch another app: the run has to end with 12 |
+| `wait=N` | how long the 6507 stays away at a launch; 4 is too short for the board |
 
 ### The microSD card
 

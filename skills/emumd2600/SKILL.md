@@ -52,9 +52,12 @@ mdfw run --headless --tv pal --frames 300 --timeout 120 \
   each frame, the console's RAM from `$80`, and the variables of the firmware that
   `[variables]` lists. Add the ones you need there instead of printing them.
 - `printf` goes to the log; `DPRINTF` too, with `-V`.
-- Exit status 0 is only that every frame ran. 10 is a jump to Booster, 11 a drive
+- Exit status 0 is only that every frame ran. 10 is a jump to Booster without `--booster`, 11 a drive
   against the 6507's write, 12 a firmware that failed. The guide has them all.
 - Without `--sd DIR` there is no microSD card.
+- To test the way to Booster and back: `--booster FILE.mdfw`, with emuMD2600's
+  `examples/booster` as a stand-in, and `-O launch=500`. The guide's "Booster and an
+  app" says what to look at in the report.
 - Buttons: `-O select=1000,2000`, `up=`, `down=`, in milliseconds. A key that is
   misspelt, or a time after the last frame, does nothing and says nothing. For the
   joysticks and the console's switches, `--script FILE`.

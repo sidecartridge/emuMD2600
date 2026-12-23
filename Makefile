@@ -14,6 +14,7 @@
 #   make test-parts  the flash, the card, core 1, Wi-Fi and Bluetooth, in Stella
 #   make test-hello  the example: its pictures, buttons, restart, and the build
 #                  that must fail
+#   make test-booster  an app and a stand-in for Booster on one board
 #   make test-template  md2600-template's own app starts and serves
 #   make test-cart a cartridge with banks, a command channel and inputs
 #   make test-local  what tests/local has: firmwares that are not public
@@ -28,10 +29,10 @@ TEST_CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
 	-Iruntime/shim -Iinclude -Iruntime -Itests
 
 .PHONY: all example check check-linux test test-run test-bluetooth test-reboot \
-	test-wifi test-cart test-local test-hello test-parts test-template stella clean
+	test-wifi test-cart test-local test-hello test-parts test-booster test-template stella clean
 all: example
 
-check: test test-run test-hello test-cart test-parts test-wifi test-template test-local
+check: test test-run test-hello test-booster test-cart test-parts test-wifi test-template test-local
 	@echo "check: everything passes"
 
 test-run:
@@ -42,6 +43,9 @@ test-run:
 test-hello:
 	python3 tests/hello_test.py
 	python3 tests/script_test.py
+
+test-booster:
+	python3 tests/booster_test.py
 
 # The radio's are skipped without libslirp.
 test-parts:

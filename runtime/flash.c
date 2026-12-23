@@ -24,11 +24,6 @@ static bool s_flash_ready MDFW_KEEP;
 
 static const char *flash_file(void) { return mdfw_option("flash"); }
 
-/* mdfw.ini's uuid. Without one, no app is said to be the one to boot. */
-#ifndef MDFW_UUID
-#define MDFW_UUID ""
-#endif
-
 /* An entry: the key, the value's type, the value as text. */
 #define KEY_BYTES 30
 #define VALUE_BYTES 96
@@ -56,6 +51,28 @@ static void make_settings(void) {
   add_setting(&at, MAGIC_KEY, 0, MAGIC_VALUE);
   if (MDFW_UUID[0]) add_setting(&at, "BOOT_FEATURE", 1, MDFW_UUID);
   add_setting(&at, "TV_STANDARD", 1, mdfw_clock_hz() > 1187000u ? "NTSC" : "PAL");
+}
+
+void mdfw_runtime_flash_given(void) { s_flash_ready = true; }
+
+/* An app looks at them before it jumps: a stack in RAM, and an address in
+ * Booster's code. */
+void mdfw_runtime_flash_booster(void) {
+  static const uint32_t blank[2] = {UINT32_MAX, UINT32_MAX}, vectors[2] = {0x20082000u, 0x10800101u};
+  uint8_t *at = mdfw_flash + MDFW_FLASH_BOOSTER;
+  if (memcmp(at, blank, sizeof(blank)) == 0) memcpy(at, vectors, sizeof(vectors));
+}
+
+/* BOOT_FEATURE, if it is an app's: Booster has words of its own there. */
+const char *mdfw_runtime_flash_boot_app(void) {
+  const setting_t *at = (const setting_t *)(mdfw_flash + MDFW_FLASH_SETTINGS);
+  if (strncmp(at->key, MAGIC_KEY, KEY_BYTES) != 0) return NULL;
+  for (size_t i = 1; i < FLASH_SECTOR_SIZE / sizeof(*at); i++) {
+    if (strncmp(at[i].key, "BOOT_FEATURE", KEY_BYTES) != 0) continue;
+    const char *v = at[i].value;
+    return strnlen(v, VALUE_BYTES) == 36 && v[8] == '-' ? v : NULL;
+  }
+  return NULL;
 }
 
 void mdfw_runtime_flash_power_on(void) {

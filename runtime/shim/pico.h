@@ -37,11 +37,12 @@ typedef unsigned int uint;
 #define __in_flash(group)
 #define __scratch_x(group)
 #define __scratch_y(group)
-/* Kept through a reboot, and noise after a power-on (runtime/ram.c). */
+/* Kept through a reboot, and noise after a power-on (runtime/ram.c). `used`:
+ * clang takes a static one for zero at the start, and may keep one bit of it. */
 #ifdef __APPLE__
-#define __uninitialized_ram(v) __attribute__((section("__DATA,__mdfw_uninit"))) v
+#define __uninitialized_ram(v) __attribute__((section("__DATA,__mdfw_uninit"), used)) v
 #else
-#define __uninitialized_ram(v) __attribute__((section("mdfw_uninit"))) v
+#define __uninitialized_ram(v) __attribute__((section("mdfw_uninit"), used)) v
 #endif
 #ifndef __attribute_used__
 #define __attribute_used__ __attribute__((used))

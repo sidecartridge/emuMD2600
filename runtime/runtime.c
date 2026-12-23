@@ -11,10 +11,12 @@
  *              firmware's cores have their turns (turns.c).
  */
 
+#include <dlfcn.h>
 #include <setjmp.h>
 #include <stdarg.h>
 
 #include "engine.h"
+#include "image.h"
 #include "mdfw.h"
 #include "pico.h"
 #include "runtime.h"
@@ -29,6 +31,7 @@ static bool s_on, s_ended, s_reboot_pending;
 static uint64_t s_reboot_at = MDFW_NEVER; /* asked for: the cycle it starts */
 static uint64_t s_reboot_delay;           /* the cycles watchdog_update() gives it again */
 static uint64_t s_boot_at MDFW_KEEP;      /* pending: the cycle the board is back */
+static bool s_change;                     /* the other image is to run now */
 static bool s_count_contentions; /* and do not end the run */
 static bool s_started; /* init is over, and it returned s_init_rc */
 static int s_init_rc;
@@ -36,13 +39,14 @@ static int s_init_rc;
 static char s_options[4096];
 static char s_sd_root[1024];
 
-/* The board's cycle is the emulator's plus this: it is powered on before the
- * 6507 starts. Kept across a reboot, as the counts are (ram.c). */
-static uint64_t s_ahead MDFW_KEEP;
-static uint64_t s_contentions MDFW_KEEP;
-static uint64_t s_served MDFW_KEEP; /* a hash of every cycle and its answer */
+/* The first image's, that of the .mdfw the emulator loads; the second is given
+ * it. */
+static mdfw_board_t s_board MDFW_KEEP = {.app_uuid = MDFW_UUID};
+mdfw_board_t *mdfw_board MDFW_KEEP = &s_board;
+/* In the first image: the second one, Booster's, if there is one. */
+static const mdfw_image_t *s_booster MDFW_KEEP;
 
-bool mdfw_runtime_halted(void) { return s_ended || s_reboot_pending; }
+bool mdfw_runtime_halted(void) { return s_ended || s_reboot_pending || s_change; }
 
 /* ------------------------------------------------------------------ */
 /* Logging                                                              */
@@ -150,6 +154,10 @@ void poweronHostJump(uint32_t stackTop, uint32_t resetHandler) {
   snprintf(why, sizeof(why), "the app entered Booster (stack 0x%08x, reset 0x%08x)",
            (unsigned)stackTop, (unsigned)resetHandler);
   mdfw_log("%s", why);
+  if (s_booster) {
+    s_change = true;
+    leave();
+  }
   end_run(EMUMD2600_END_BOOSTER, why);
   leave();
 }
@@ -194,6 +202,7 @@ int mdfw_option_int(const char *key, int def) {
 }
 
 const char *mdfw_sd_root(void) { return s_sd_root; }
+const char *mdfw_app_uuid(void) { return mdfw_board->app_uuid; }
 
 /* ------------------------------------------------------------------ */
 /* The firmware                                                         */
@@ -242,8 +251,11 @@ static void background(void) {
   if (mdfw_cycle() % PACE_CYCLES == 0) mdfw_runtime_wifi_pace(mdfw_time_us());
 }
 
-/* The firmware starts: from power-on (cold) or from its own reboot. */
-static void boot(const emumd2600_host_t *host, bool cold) {
+/* The firmware starts: from power-on, from its own reboot, or after the other
+ * image. */
+typedef enum { COLD, REBOOT, CHANGE } start_t;
+static void boot(const emumd2600_host_t *host, start_t start) {
+  const bool cold = start == COLD;
   mdfw_runtime_ram_power_on(); /* first, before anything is set */
   s_host = host;
   snprintf(s_options, sizeof(s_options), "%s", host->options ? host->options : "");
@@ -253,14 +265,15 @@ static void boot(const emumd2600_host_t *host, bool cold) {
   while (n > 1 && s_sd_root[n - 1] == '/') s_sd_root[--n] = 0;
 
   /* What a test built as one program still holds from its last run. */
-  s_ended = s_reboot_pending = s_started = false;
+  s_ended = s_reboot_pending = s_change = s_started = false;
   s_reboot_at = MDFW_NEVER;
   s_init_rc = 0;
   const char *contention = mdfw_option("contention");
   s_count_contentions = contention && strcmp(contention, "count") == 0;
   mdfw_turns_power_on(host->clock_hz, mdfw_option_int("every_cycle", 0) != 0, cold);
   if (cold) mdfw_runtime_random_seed(host->seed);
-  if (cold) mdfw_runtime_ram_noise(host->seed);
+  /* The other image used that RAM for its own. */
+  if (start != REBOOT) mdfw_runtime_ram_noise(host->seed + mdfw_board->changes);
   if (mdfw_runtime_ram_incomplete()) mdfw_runtime_fault("the firmware's variables could not all be saved");
   mdfw_engine_reset();
   mdfw_runtime_pins_power_on(cold);
@@ -285,10 +298,10 @@ static void shut_down(void) {
   mdfw_runtime_flash_power_off();
 }
 
-/* From the board letting the bus go to its serving again: 6.4 to 8.0 ms were
- * measured on the console, by what was started. The longest, as a program that
- * waits too little for it must fail here too. The firmware's own start takes no
- * time here, so all of it is before that. */
+/* From the board letting the bus go to its serving again: the model's one
+ * value, whatever starts. 6.4 and 8.0 ms were measured on the bench, and a
+ * start may take longer. The firmware's own start takes no time here, so all of
+ * it is before that. */
 #define REBOOT_US 8000u
 
 /* The board stops, and lets the bus and its pins go. */
@@ -322,23 +335,24 @@ static void reboot_if_asked(void) {
   if (s_ended) return;
   if (!s_reboot_pending && mdfw_cycle() >= s_reboot_at) reboot_now();
   if (!s_reboot_pending || mdfw_cycle() < s_boot_at) return;
+  if (mdfw_board != &s_board) { /* the slot's image starts, never Booster */
+    s_change = true;
+    return;
+  }
   const emumd2600_host_t *host = s_host;
   shut_down();
-  boot(host, false);
+  boot(host, REBOOT);
 }
 
 /* ------------------------------------------------------------------ */
-/* The plugin interface                                                 */
+/* This image's part of a run                                           */
 /* ------------------------------------------------------------------ */
 
 /* The board has the console's power before the 6507 reads its first byte:
  * it runs alone until it serves, or for this long. */
 #define ALONE_SECONDS 2u
 
-static int plugin_power_on(const emumd2600_host_t *host, uint64_t cycle) {
-  if (!host || host->abi != EMUMD2600_PLUGIN_ABI) return -1;
-  s_contentions = s_served = 0;
-  boot(host, true);
+static bool image_alone(int *rc) {
   s_can_leave = true;
   (void)_setjmp(s_leave); /* a callback's reboot comes back here, and goes on */
   if (!s_ended) {
@@ -346,6 +360,7 @@ static int plugin_power_on(const emumd2600_host_t *host, uint64_t cycle) {
     for (;;) {
       reboot_if_asked();
       mdfw_turns_run();
+      if (s_change) break;
       const bool again = s_reboot_pending && !s_ended;
       if (!again && (s_ended || s_init_rc != 0 || mdfw_engine_live())) break;
       uint64_t next = again ? s_boot_at : mdfw_turns_next();
@@ -358,18 +373,13 @@ static int plugin_power_on(const emumd2600_host_t *host, uint64_t cycle) {
     }
   }
   s_can_leave = false;
-  if (s_init_rc != 0) {
-    const int rc = s_init_rc;
-    shut_down();
-    return rc;
-  }
-  s_ahead = mdfw_cycle() + 1u - cycle;
-  return 0;
+  *rc = s_init_rc;
+  return !s_change;
 }
 
 /* The 6507 and the board would both drive the bus. */
 static void contention(uint16_t addr) {
-  s_contentions++;
+  mdfw_board->contentions++;
   if (s_count_contentions) return;
   char why[100];
   snprintf(why, sizeof(why), "the 6507 wrote to $%04X, which the board drives", 0xE000u | addr);
@@ -377,7 +387,9 @@ static void contention(uint16_t addr) {
   end_run(EMUMD2600_END_CONTENTION, why);
 }
 
-static void hash(uint64_t v) { s_served = (s_served ^ v) * 0x100000001B3u; }
+static void hash(uint64_t v) {
+  mdfw_board->served = (mdfw_board->served ^ v) * 0x100000001B3u;
+}
 
 /* The answer outlives a callback that leaves (leave()). */
 static emumd2600_answer_t s_answer MDFW_KEEP;
@@ -389,11 +401,13 @@ static void answer(const emumd2600_cycle_t *c) {
   mdfw_engine_set_data((s_answer.data & drive) | (c->data & (uint8_t)~drive));
 }
 
-static emumd2600_answer_t cycles_until(const emumd2600_cycle_t *c) {
+/* False: the other image has the rest of them. */
+static bool cycles_until(const emumd2600_cycle_t *c) {
   /* In a WSYNC the 6507 stops with its next read already on the port, for all
    * the cycles until this one; the firmware runs in them. */
-  for (uint64_t last = c->cycle + s_ahead; mdfw_cycle() < last;) {
+  for (uint64_t last = c->cycle + mdfw_board->ahead; mdfw_cycle() < last;) {
     reboot_if_asked();
+    if (s_change) return false;
     mdfw_turns_set_cycle(mdfw_cycle() + 1u);
     mdfw_engine_cycle(c->addr);
     mdfw_engine_switched();
@@ -401,6 +415,7 @@ static emumd2600_answer_t cycles_until(const emumd2600_cycle_t *c) {
      * switch to another bank. */
     if (mdfw_cycle() == last) {
       answer(c);
+      if (c->addr >= 0x1000 && !c->write && !mdfw_engine_live()) mdfw_board->dark_reads++;
     } else {
       const emumd2600_answer_t now = mdfw_engine_answer();
       if (now.drive == 0xFF) mdfw_engine_set_data(now.data);
@@ -411,60 +426,193 @@ static emumd2600_answer_t cycles_until(const emumd2600_cycle_t *c) {
   }
   if (c->write && c->addr >= 0x1000 && s_answer.drive) contention(c->addr);
   hash(c->cycle << 29 ^ (uint64_t)c->addr << 16 ^ (uint64_t)s_answer.data << 8 ^ s_answer.drive);
-  return s_answer;
+  return true;
+}
+
+static bool image_bus(const emumd2600_cycle_t *c, emumd2600_answer_t *a) {
+  *a = s_answer = (emumd2600_answer_t){0, 0};
+  if (!s_on) return true;
+  bool done = true;
+  s_can_leave = true;
+  /* After a callback's reboot the rest of the cycles are still to run. */
+  if (_setjmp(s_leave) == 0 || !s_ended) {
+    done = cycles_until(c);
+    *a = s_answer;
+  }
+  s_can_leave = false;
+  return done;
+}
+
+static void image_start(const emumd2600_host_t *host, mdfw_board_t *board) {
+  mdfw_board = board;
+  mdfw_runtime_flash_given();
+  boot(host, CHANGE);
+}
+
+/* mdfw.ini's variables, in one list (variables.c), and room for `more`. */
+static emumd2600_variable_t *variables(size_t more, size_t *n) {
+  *n = 0;
+  for (size_t t = 0; mdfw_variable_tables[t]; t++) {
+    for (const emumd2600_variable_t *v = mdfw_variable_tables[t]; v->name; v++) ++*n;
+  }
+  emumd2600_variable_t *all = calloc(*n + more + 1u, sizeof(*all));
+  if (!all) return NULL;
+  *n = 0;
+  for (size_t t = 0; mdfw_variable_tables[t]; t++) {
+    for (const emumd2600_variable_t *v = mdfw_variable_tables[t]; v->name; v++) all[(*n)++] = *v;
+  }
+  return all;
+}
+
+__attribute__((visibility("default"))) const mdfw_image_t *mdfw_image_v1(void) {
+  static mdfw_image_t image MDFW_KEEP = {
+      .version = MDFW_IMAGE_VERSION,
+      .flash = mdfw_flash,
+      .start = image_start,
+      .alone = image_alone,
+      .bus = image_bus,
+      .stop = shut_down,
+  };
+  size_t n;
+  if (!image.variables) image.variables = variables(0, &n);
+  return &image;
+}
+
+/* ------------------------------------------------------------------ */
+/* Two images (image.h)                                                 */
+/* ------------------------------------------------------------------ */
+
+static void *s_library MDFW_KEEP;
+static emumd2600_plugin_t s_plugin MDFW_KEEP;
+
+static const mdfw_image_t *running(void) {
+  return s_board.in_booster ? s_booster : mdfw_image_v1();
+}
+
+/* The report's: this image's, the board's, and Booster's with its name before
+ * them. */
+static const emumd2600_variable_t *all_variables(void) {
+  const emumd2600_variable_t board[] = {
+      {"mdfw.contentions", &s_board.contentions, sizeof(s_board.contentions)},
+      {"mdfw.served", &s_board.served, sizeof(s_board.served)},
+      {"mdfw.dark_reads", &s_board.dark_reads, sizeof(s_board.dark_reads)},
+      {"mdfw.emul_led", &s_board.leds[0].on, sizeof(s_board.leds[0].on)},
+      {"mdfw.emul_led_changes", &s_board.leds[0].changes, sizeof(s_board.leds[0].changes)},
+      {"mdfw.vol_led", &s_board.leds[1].on, sizeof(s_board.leds[1].on)},
+      {"mdfw.vol_led_changes", &s_board.leds[1].changes, sizeof(s_board.leds[1].changes)},
+      {"mdfw.buttons", &s_board.buttons, sizeof(s_board.buttons)},
+      /* With Booster only. */
+      {"mdfw.in_booster", &s_board.in_booster, sizeof(s_board.in_booster)},
+      {"mdfw.changes", &s_board.changes, sizeof(s_board.changes)}};
+  const size_t boards = count_of(board) - (s_booster ? 0 : 2);
+  size_t theirs = 0, n;
+  while (s_booster && s_booster->variables[theirs].name) theirs++;
+  emumd2600_variable_t *all = variables(boards + theirs, &n);
+  if (!all) return NULL;
+  for (size_t i = 0; i < boards; i++) all[n++] = board[i];
+  for (size_t i = 0; i < theirs; i++) {
+    static const char prefix[] = "booster.";
+    const emumd2600_variable_t *v = &s_booster->variables[i];
+    char *name = malloc(sizeof(prefix) + strlen(v->name));
+    if (!name) return NULL;
+    strcat(strcpy(name, prefix), v->name);
+    all[n++] = (emumd2600_variable_t){name, v->at, v->size};
+  }
+  return all;
+}
+
+/* NULL, or what is wrong. */
+static const char *load_booster(const char *path) {
+  if (s_booster) return NULL; /* it stays, as the report has its variables */
+  s_library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (!s_library) return dlerror();
+  const mdfw_image_entry_t entry = (mdfw_image_entry_t)dlsym(s_library, MDFW_IMAGE_ENTRY);
+  if (!entry) return "it is no .mdfw, or one from before v1.2.0: build it again with this emuMD2600";
+  const mdfw_image_t *image = entry();
+  if (image->version != MDFW_IMAGE_VERSION) {
+    return "it was built with another emuMD2600: build both with the same one";
+  }
+  if (image == mdfw_image_v1()) return "it is the app's own .mdfw";
+  if (!image->variables) return "no memory";
+  s_booster = image;
+  s_plugin.variables = all_variables();
+  return s_plugin.variables ? NULL : "no memory";
+}
+
+/* The emulator closes this library: the other one goes with it. */
+__attribute__((destructor)) static void unload_booster(void) {
+  if (s_library) dlclose(s_library);
+}
+
+/* Only one image is on the board. The flash goes from one to the other, as each
+ * has it at its own address, where its symbols are (memory.c). */
+static void change_image(const emumd2600_host_t *host) {
+  const mdfw_image_t *from = running();
+  from->stop();
+  s_board.in_booster ^= 1;
+  s_board.changes++;
+  const mdfw_image_t *to = running();
+  memcpy(to->flash, from->flash, MDFW_FLASH_BYTES);
+  to->start(host, &s_board);
+  if (s_board.in_booster || !MDFW_UUID[0]) return;
+  const char *app = mdfw_runtime_flash_boot_app();
+  if (app && strcmp(app, MDFW_UUID) != 0) {
+    mdfw_runtime_fault("Booster launched the app %.36s, and this one is " MDFW_UUID, app);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* The plugin interface                                                 */
+/* ------------------------------------------------------------------ */
+
+static void plugin_power_off(void) {
+  running()->stop();
+  if (!s_board.in_booster) return;
+  memcpy(mdfw_flash, s_booster->flash, MDFW_FLASH_BYTES);
+  s_board.in_booster = 0;
+}
+
+static int plugin_power_on(const emumd2600_host_t *host, uint64_t cycle) {
+  if (!host || host->abi != EMUMD2600_PLUGIN_ABI) return -1;
+  s_board.contentions = s_board.served = 0;
+  s_board.dark_reads = s_board.changes = 0;
+  boot(host, COLD);
+  const char *path = mdfw_option("booster");
+  if (path && *path) {
+    const char *wrong = load_booster(path);
+    if (wrong) {
+      mdfw_log("Booster's image, %s: %s", path, wrong);
+      plugin_power_off();
+      return -1;
+    }
+    mdfw_runtime_flash_booster();
+  }
+  int rc;
+  while (!running()->alone(&rc)) change_image(host);
+  if (rc != 0) {
+    plugin_power_off();
+    return rc;
+  }
+  s_board.ahead = mdfw_cycle() + 1u - cycle;
+  return 0;
 }
 
 static emumd2600_answer_t plugin_bus(const emumd2600_cycle_t *c) {
-  if (s_on) {
-    s_can_leave = true;
-    s_answer = (emumd2600_answer_t){0, 0};
-    /* After a callback's reboot the rest of the cycles are still to run. */
-    if (_setjmp(s_leave) == 0 || !s_ended) {
-      const emumd2600_answer_t a = cycles_until(c);
-      s_can_leave = false;
-      return a;
-    }
-    s_can_leave = false;
-  }
-  return (emumd2600_answer_t){0, 0};
-}
-
-/* The list the emulator reads: mdfw.ini's (variables.c), and ours. */
-static const emumd2600_variable_t *variables(void) {
-  static emumd2600_variable_t *s_all MDFW_KEEP;
-  const emumd2600_variable_t own[] = {
-      {"mdfw.contentions", &s_contentions, sizeof(s_contentions)},
-      {"mdfw.served", &s_served, sizeof(s_served)},
-      {"mdfw.emul_led", &mdfw_leds[0].on, sizeof(mdfw_leds[0].on)},
-      {"mdfw.emul_led_changes", &mdfw_leds[0].changes, sizeof(mdfw_leds[0].changes)},
-      {"mdfw.vol_led", &mdfw_leds[1].on, sizeof(mdfw_leds[1].on)},
-      {"mdfw.vol_led_changes", &mdfw_leds[1].changes, sizeof(mdfw_leds[1].changes)},
-      {"mdfw.buttons", &mdfw_buttons, sizeof(mdfw_buttons)},
-      {NULL, NULL, 0}};
-  if (s_all) return s_all;
-  size_t n = 0;
-  for (size_t t = 0; mdfw_variable_tables[t]; t++) {
-    for (const emumd2600_variable_t *v = mdfw_variable_tables[t]; v->name; v++) n++;
-  }
-  emumd2600_variable_t *all = malloc(n * sizeof(*all) + sizeof(own));
-  if (!all) return NULL;
-  n = 0;
-  for (size_t t = 0; mdfw_variable_tables[t]; t++) {
-    for (const emumd2600_variable_t *v = mdfw_variable_tables[t]; v->name; v++) all[n++] = *v;
-  }
-  memcpy(all + n, own, sizeof(own));
-  return s_all = all;
+  emumd2600_answer_t a;
+  while (!running()->bus(c, &a)) change_image(s_host);
+  return a;
 }
 
 __attribute__((visibility("default"))) const emumd2600_plugin_t *emumd2600_plugin_v1(void) {
-  static emumd2600_plugin_t plugin MDFW_KEEP = {
+  if (s_plugin.abi) return &s_plugin;
+  s_plugin = (emumd2600_plugin_t){
       .abi = EMUMD2600_PLUGIN_ABI,
+      .name = mdfw_app.name ? mdfw_app.name : "unnamed firmware",
+      .version = mdfw_app.version ? mdfw_app.version : "",
       .power_on = plugin_power_on,
-      .power_off = shut_down,
+      .power_off = plugin_power_off,
       .bus = plugin_bus,
+      .variables = all_variables(),
   };
-  plugin.name = mdfw_app.name ? mdfw_app.name : "unnamed firmware";
-  plugin.version = mdfw_app.version ? mdfw_app.version : "";
-  plugin.variables = variables();
-  return &plugin;
+  return &s_plugin;
 }
