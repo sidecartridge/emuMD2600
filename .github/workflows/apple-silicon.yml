@@ -1,0 +1,27 @@
+# make check on a Mac with Apple Silicon, from a clean clone: for each version,
+# or when asked for (Actions, "Run workflow").
+name: Apple Silicon
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+    branches: [fix/apple-silicon]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: The machine
+        run: uname -m; sw_vers; cc --version; python3 --version
+      - name: Install what the README says
+        run: brew install sdl2 libpng pkg-config libslirp
+      - name: make stella
+        run: make stella
+      - name: make check
+        run: make -k check
