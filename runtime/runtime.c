@@ -28,8 +28,6 @@
 
 static const emumd2600_host_t *s_host;
 static bool s_on, s_ended, s_reboot_pending;
-static uint64_t s_reboot_at = MDFW_NEVER; /* asked for: the cycle it starts */
-static uint64_t s_reboot_delay;           /* the cycles watchdog_update() gives it again */
 static uint64_t s_boot_at MDFW_KEEP;      /* pending: the cycle the board is back */
 static bool s_change;                     /* the other image is to run now */
 static bool s_count_contentions; /* and do not end the run */
@@ -266,7 +264,7 @@ static void boot(const emumd2600_host_t *host, start_t start) {
 
   /* What a test built as one program still holds from its last run. */
   s_ended = s_reboot_pending = s_change = s_started = false;
-  s_reboot_at = MDFW_NEVER;
+  if (cold) mdfw_board->reboot_at = MDFW_NEVER; /* a watchdog counts on in the other image */
   s_init_rc = 0;
   const char *contention = mdfw_option("contention");
   s_count_contentions = contention && strcmp(contention, "count") == 0;
@@ -306,9 +304,9 @@ static void shut_down(void) {
 
 /* The board stops, and lets the bus and its pins go. */
 static void reboot_now(void) {
-  s_reboot_at = MDFW_NEVER;
+  mdfw_board->reboot_at = MDFW_NEVER;
   s_reboot_pending = true;
-  mdfw_runtime_watchdog_fired(s_reboot_delay != 0);
+  mdfw_runtime_watchdog_fired(mdfw_board->reboot_delay != 0);
   s_boot_at = mdfw_cycle() + (uint64_t)mdfw_clock_hz() * REBOOT_US / 1000000u;
   mdfw_engine_reset();
   mdfw_runtime_pins_reset();
@@ -317,9 +315,9 @@ static void reboot_now(void) {
 /* watchdog_reboot(): comes back only if there is a delay. */
 void mdfw_runtime_reboot(uint32_t delay_ms) {
   mdfw_log("the firmware asked for a reboot");
-  s_reboot_delay = (uint64_t)mdfw_clock_hz() * delay_ms / 1000u;
+  mdfw_board->reboot_delay = (uint64_t)mdfw_clock_hz() * delay_ms / 1000u;
   if (delay_ms) {
-    s_reboot_at = mdfw_cycle() + s_reboot_delay;
+    mdfw_board->reboot_at = mdfw_cycle() + mdfw_board->reboot_delay;
     return;
   }
   reboot_now();
@@ -328,12 +326,12 @@ void mdfw_runtime_reboot(uint32_t delay_ms) {
 
 /* watchdog_update(). */
 void mdfw_runtime_reboot_later(void) {
-  if (s_reboot_at != MDFW_NEVER) s_reboot_at = mdfw_cycle() + s_reboot_delay;
+  if (mdfw_board->reboot_at != MDFW_NEVER) mdfw_board->reboot_at = mdfw_cycle() + mdfw_board->reboot_delay;
 }
 
 static void reboot_if_asked(void) {
-  if (s_ended) return;
-  if (!s_reboot_pending && mdfw_cycle() >= s_reboot_at) reboot_now();
+  if (s_ended || s_change) return; /* the jump was first */
+  if (!s_reboot_pending && mdfw_cycle() >= mdfw_board->reboot_at) reboot_now();
   if (!s_reboot_pending || mdfw_cycle() < s_boot_at) return;
   if (mdfw_board != &s_board) { /* the slot's image starts, never Booster */
     s_change = true;
@@ -364,7 +362,7 @@ static bool image_alone(int *rc) {
       const bool again = s_reboot_pending && !s_ended;
       if (!again && (s_ended || s_init_rc != 0 || mdfw_engine_live())) break;
       uint64_t next = again ? s_boot_at : mdfw_turns_next();
-      if (!again && next > s_reboot_at) next = s_reboot_at;
+      if (!again && next > mdfw_board->reboot_at) next = mdfw_board->reboot_at;
       const uint64_t step = (mdfw_cycle() / BACKGROUND_CYCLES + 1u) * BACKGROUND_CYCLES;
       if (!again && next > step) next = step;
       mdfw_turns_set_cycle(next < limit ? next : limit);
@@ -443,6 +441,9 @@ static bool image_bus(const emumd2600_cycle_t *c, emumd2600_answer_t *a) {
   return done;
 }
 
+/* Its RAM is saved before a script can write it. */
+static void image_load(void) { mdfw_runtime_ram_power_on(); }
+
 static void image_start(const emumd2600_host_t *host, mdfw_board_t *board) {
   mdfw_board = board;
   mdfw_runtime_flash_given();
@@ -468,6 +469,7 @@ __attribute__((visibility("default"))) const mdfw_image_t *mdfw_image_v1(void) {
   static mdfw_image_t image MDFW_KEEP = {
       .version = MDFW_IMAGE_VERSION,
       .flash = mdfw_flash,
+      .load = image_load,
       .start = image_start,
       .alone = image_alone,
       .bus = image_bus,
@@ -534,6 +536,7 @@ static const char *load_booster(const char *path) {
   }
   if (image == mdfw_image_v1()) return "it is the app's own .mdfw";
   if (!image->variables) return "no memory";
+  image->load();
   s_booster = image;
   s_plugin.variables = all_variables();
   return s_plugin.variables ? NULL : "no memory";

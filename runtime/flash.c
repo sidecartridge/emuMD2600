@@ -56,11 +56,12 @@ static void make_settings(void) {
 void mdfw_runtime_flash_given(void) { s_flash_ready = true; }
 
 /* An app looks at them before it jumps: a stack in RAM, and an address in
- * Booster's code. */
+ * Booster's code. They are not saved: a run without Booster has none. */
+static const uint32_t s_blank[2] = {UINT32_MAX, UINT32_MAX};
+static const uint32_t s_vectors[2] = {0x20082000u, 0x10800101u};
 void mdfw_runtime_flash_booster(void) {
-  static const uint32_t blank[2] = {UINT32_MAX, UINT32_MAX}, vectors[2] = {0x20082000u, 0x10800101u};
   uint8_t *at = mdfw_flash + MDFW_FLASH_BOOSTER;
-  if (memcmp(at, blank, sizeof(blank)) == 0) memcpy(at, vectors, sizeof(vectors));
+  if (memcmp(at, s_blank, sizeof(s_blank)) == 0) memcpy(at, s_vectors, sizeof(s_vectors));
 }
 
 /* BOOT_FEATURE, if it is an app's: Booster has words of its own there. */
@@ -101,7 +102,11 @@ void mdfw_runtime_flash_power_off(void) {
     mdfw_log("flash: cannot write %s", path);
     return;
   }
+  uint8_t *at = mdfw_flash + MDFW_FLASH_BOOSTER;
+  const bool made = memcmp(at, s_vectors, sizeof(s_vectors)) == 0;
+  if (made) memcpy(at, s_blank, sizeof(s_blank));
   fwrite(mdfw_flash, 1, sizeof(mdfw_flash), f);
+  if (made) memcpy(at, s_vectors, sizeof(s_vectors));
   fclose(f);
 }
 

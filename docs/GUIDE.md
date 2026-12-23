@@ -267,13 +267,13 @@ flash, the app is in the slot: **every start of the board starts the app**, and 
 own check at power-on decides whether to jump to Booster. Booster's reboot starts the
 app again.
 
-- **What goes from one to the other** is the flash, the scratch registers and the
-  microSD card. Never RAM: `__uninitialized_ram` is noise after the other one ran.
+- **What goes from one to the other** is the flash, the scratch registers, a watchdog
+  that counts, the buttons, the random numbers and the microSD card. Never RAM: `__uninitialized_ram` is noise after the other one ran.
 - **The app is the `.mdfw` that you gave.** What Booster copies to the slot is not
   run. If it leaves another app's uuid in `BOOT_FEATURE`, the run ends with status 12
   and says which.
 - **The flash** gets a Booster that an app can find at `0x800000`, a stack and an
-  entry, if it has none there. The settings that are made choose the app, so to
+  entry, if it has none there (`flash_save=1` leaves them out). The settings that are made choose the app, so to
   begin in Booster hold SELECT: `-O select=0+100`.
 - **The report** has Booster's `[variables]` as `booster.NAME`, for `set` in a script
   too; `mdfw.in_booster`, 1 while it runs; and `mdfw.changes`, how many times one

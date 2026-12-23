@@ -58,8 +58,8 @@ These rules win over "Working style" below where the two differ.
   `tests/handover/` a copy that must give way.
 - `runtime/runtime.c` runs an app and Booster on one board, each with a runtime of its own:
   `runtime/image.h` says what one asks of the other's, and has a version to raise with any change
-  to it or to `mdfw_board_t`. `tests/booster_test.py` has its checks, with `examples/booster`, a
-  stand-in. Its word is in `examples/hello/rom/hello.asm`: assemble both when that changes.
+  to it or to `mdfw_board_t`. `tests/images_test.c` has a check for each part, and
+  `tests/booster_test.py` runs `examples/booster`, a stand-in. Its word is in `examples/hello/rom/hello.asm`: assemble both when that changes.
 - `runtime/channel.c` calls a firmware's own `channel_captureStay()` once a stay, on core 1, with
   the pins and the cycle counter that it reads scripted. `tests/channel_test.c` has its checks.
 - `--record` is the fork's (`src/common/AviRecorder.cxx`); `tests/record_test.py` reads its AVI back.

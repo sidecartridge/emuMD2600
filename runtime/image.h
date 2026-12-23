@@ -25,6 +25,7 @@ typedef struct {
   uint32_t version; /* first, always */
   const emumd2600_variable_t *variables; /* mdfw.ini's */
   uint8_t *flash;
+  void (*load)(void); /* once, before anything */
   /* It starts after the other image, with its flash already there. */
   void (*start)(const emumd2600_host_t *host, mdfw_board_t *board);
   /* These two return false when the other image is to go on from there. Until

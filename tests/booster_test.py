@@ -148,12 +148,16 @@ def check_flash(tmp):
     assert settings[127:139] == b"BOOT_FEATURE" and settings[158:166] == b"BOOSTER\0", settings[:260]
     j, _, _ = run(tmp, "saved", "flash=" + path)
     assert boards(j) == (1, 1, 0) and found(j) == "BOOSTER", j["variables"]
+    # And it has no Booster for a run without one.
+    j, _, _ = run(tmp, "saved-alone", "flash=" + path, booster=None)
+    assert j["variables"]["s_frames"] > 50, j["variables"]
 
 
 def check_power(tmp):
     """The console off and on while Booster runs: the board starts again, and
     the settings that Booster left send it back there."""
-    j, _, said = run(tmp, "power", "select=0+100", frames=80, args=("--", "-resetat", "30"))
+    j, _, said = run(tmp, "power", frames=100, script="20 board down\n30 board\n",
+                     args=("--", "-resetat", "60"))
     assert boards(j) == (1, 1, 0) and said.count("entered Booster") == 2, said
     j, _, said = run(tmp, "power2", "select=0+100", "launch=200", frames=120,
                      args=("--", "-resetat", "60"))

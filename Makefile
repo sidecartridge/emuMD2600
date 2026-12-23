@@ -19,7 +19,8 @@
 #   make test-cart a cartridge with banks, a command channel and inputs
 #   make test-local  what tests/local has: firmwares that are not public
 #   make test-bluetooth  Bluetooth's alone (scripted controllers)
-#   make test-reboot     fresh RAM at a reboot, in a .mdfw as loaded
+#   make test-reboot     fresh RAM at a reboot, in a .mdfw as loaded, and what
+#                  two images share
 #   make test-wifi the Wi-Fi example, against a web server here (needs libslirp)
 #   make clean
 
@@ -158,11 +159,14 @@ test-bluetooth: build/bluepad32_test
 test-wifi:
 	python3 tests/wifi_test.py
 
-test-reboot: build/reboot_test
+test-reboot: build/reboot_test build/images_test
 	$(MDFW) build -f tests/reboot/mdfw.ini
 	build/reboot_test tests/reboot/build/reboot.mdfw
+	$(MDFW) build -f tests/images/app.ini
+	$(MDFW) build -f tests/images/booster.ini
+	build/images_test tests/images/build/app.mdfw tests/images/build/booster.mdfw
 
-build/reboot_test: tests/reboot_test.c include/emumd2600_plugin.h
+build/reboot_test build/images_test: build/%: tests/%.c include/emumd2600_plugin.h
 	@mkdir -p build
 	$(CC) -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Iinclude $< -ldl -o $@
 

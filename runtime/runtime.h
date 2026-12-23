@@ -26,6 +26,8 @@ typedef struct {
   uint64_t ahead; /* it is the emulator's plus this: the board is powered on
                    * before the 6507 starts */
   uint64_t random;
+  uint64_t reboot_at;    /* the watchdog: the cycle it reboots at */
+  uint64_t reboot_delay; /* and what watchdog_update() gives it again */
   watchdog_hw_t watchdog;
   mdfw_led_t leds[2]; /* EMUL, VOL: reported, and counted from power-on */
   uint8_t buttons;    /* held by a run's script: SELECT 1, UP 2, DOWN 4. A
