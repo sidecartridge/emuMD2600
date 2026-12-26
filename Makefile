@@ -80,7 +80,7 @@ example:
 build/turns_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
 		include/*.h tests/console.h tests/turns_test.c
 	@mkdir -p build
-	$(CC) $(TEST_CFLAGS) runtime/*.c tests/turns_test.c -lpthread -o $@
+	$(CC) $(TEST_CFLAGS) -DVCSROM_STUFF=1 runtime/*.c tests/turns_test.c -lpthread -o $@
 
 build/runtime_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
 		include/*.h tests/console.h tests/runtime_test.c
@@ -107,7 +107,7 @@ build/banks_test build/banks_mask_test: runtime/*.c runtime/*.h runtime/shim/*.h
 	$(CC) $(TEST_CFLAGS) $(BANKS_FLAGS) -Itests/banks runtime/*.c $@.o \
 		tests/banks_test.c -lpthread -o $@
 build/banks_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1
-build/banks_mask_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1 -DVCSROM_MASK=1
+build/banks_mask_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1 -DVCSROM_MASK=1 -DVCSROM_STUFF=1
 
 build/channel_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
 		include/*.h tests/console.h tests/channel_test.c tests/banks/*

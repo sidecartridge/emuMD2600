@@ -395,7 +395,8 @@ static emumd2600_answer_t s_answer MDFW_KEEP;
 /* The cycle's answer, and what the pins have with it. */
 static void answer(const emumd2600_cycle_t *c) {
   s_answer = mdfw_engine_answer();
-  const uint8_t drive = c->write ? 0 : s_answer.drive;
+  /* In a write to the cartridge, the 6507's; in a stuffed one, what it leaves. */
+  const uint8_t drive = c->write && c->addr >= 0x1000 ? 0 : s_answer.drive;
   mdfw_engine_set_data((s_answer.data & drive) | (c->data & (uint8_t)~drive));
 }
 

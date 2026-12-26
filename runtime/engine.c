@@ -61,10 +61,27 @@ typedef struct {
 #define GROUP_BITS_MAX 7u
 #define GROUP_POLL(sm) (MDFW_POLL_WATCH + WATCHERS + (unsigned)(sm))
 
+/* Bus stuffing: when A12 falls onto $40-$7F, the TIA's mirror, the next byte of
+ * a stream pulls low the lines where it has a 0, until A12 is high again. The
+ * board has no line that says a write, so a read there takes a byte too; and it
+ * looks at the first cycle alone. Four bytes are read ahead. */
+#define STUFF_DEPTH 4u
+#define STUFF_POLL_LEFT GROUP_POLL(MDFW_MACHINES)
+#define STUFF_POLL_LEVEL (STUFF_POLL_LEFT + 1u)
+typedef struct {
+  bool claimed, on, watching;
+  bool armed; /* it has seen A12 high since the last time that it looked */
+  const uint8_t *next;
+  uint32_t left, count;
+  uint8_t fifo[STUFF_DEPTH];
+  uint8_t low; /* the lines that it holds */
+} stuff_t;
+
 #define QUARTER (ROMEMUL_ROM_SIZE / MDFW_QUARTERS)
 static const RomemulEntry *s_rom[MDFW_QUARTERS]; /* what each serves; NULL: not started */
 static watch_t s_watch[WATCHERS];
 static group_t s_group[MDFW_MACHINES];
+static stuff_t s_stuff;
 static uint32_t s_machines, s_group_bits; /* taken, and what the program has */
 static uint16_t s_addr; /* the port: A0-A12 */
 static uint8_t s_data;
@@ -74,6 +91,7 @@ void mdfw_engine_reset(void) {
   memset(s_rom, 0, sizeof(s_rom));
   memset(s_watch, 0, sizeof(s_watch));
   memset(s_group, 0, sizeof(s_group));
+  s_stuff = (stuff_t){0};
   s_machines = s_group_bits = 0;
   s_addr = 0;
   s_data = 0;
@@ -123,11 +141,36 @@ static void watch_groups(uint16_t addr) {
   }
 }
 
+static void stuff_fill(void) {
+  while (s_stuff.left && s_stuff.count < STUFF_DEPTH) {
+    s_stuff.fifo[s_stuff.count++] = *s_stuff.next++;
+    s_stuff.left--;
+  }
+  mdfw_wake(STUFF_POLL_LEFT);
+  mdfw_wake(STUFF_POLL_LEVEL);
+}
+
+static void stuff_cycle(uint16_t addr) {
+  if (addr & CE) {
+    s_stuff.low = 0;
+    s_stuff.armed |= s_stuff.watching;
+    return;
+  }
+  if (!s_stuff.watching || !s_stuff.armed) return;
+  s_stuff.armed = false;
+  if ((addr & 0xC0) != 0x40 || !s_stuff.count) return;
+  s_stuff.low = (uint8_t)~s_stuff.fifo[0];
+  s_stuff.count--;
+  memmove(s_stuff.fifo, s_stuff.fifo + 1, s_stuff.count);
+  stuff_fill();
+}
+
 void mdfw_engine_cycle(uint16_t addr) {
   s_addr = addr;
   mdfw_banks_cycle(addr);
   mdfw_channel_cycle(addr);
   watch_groups(addr);
+  stuff_cycle(addr);
   if (!(addr & CE)) return;
   const uint64_t now = mdfw_cycle();
   for (int i = 0; i < WATCHERS; i++) {
@@ -140,7 +183,8 @@ void mdfw_engine_cycle(uint16_t addr) {
 }
 
 emumd2600_answer_t mdfw_engine_answer(void) {
-  if (!mdfw_engine_live() || !(s_addr & CE)) return (emumd2600_answer_t){0, 0};
+  if (!mdfw_engine_live()) return (emumd2600_answer_t){0, 0};
+  if (!(s_addr & CE)) return (emumd2600_answer_t){0, s_stuff.low};
   const uint32_t offset = s_addr & OFFSET_MASK;
   const RomemulEntry e = s_rom[offset / QUARTER][offset];
   return (emumd2600_answer_t){(uint8_t)e, (uint8_t)ENTRY_DRIVE(e)};
@@ -213,4 +257,46 @@ uint32_t pio_sm_get(PIO pio, uint sm) {
   g->count--;
   memmove(g->fifo, g->fifo + 1, g->count * sizeof(g->fifo[0]));
   return addr;
+}
+
+void romemul_stuffWatch(bool enabled) {
+  s_stuff.watching = s_stuff.on && enabled;
+  s_stuff.armed |= s_stuff.watching && s_addr & CE;
+}
+
+/* On the board too, the engine that lets the pins go to the stuffing is a
+ * build's, and it has no drive mask. */
+bool romemul_stuffStart(void) {
+#if !defined(VCSROM_STUFF) || (VCSROM_STUFF == 0)
+  panic("romemul_stuffStart(): the build has no VCSROM_STUFF");
+#else
+  if (sizeof(RomemulEntry) != 1) panic("romemul_stuffStart(): not with the drive mask");
+  if (!mdfw_engine_live() || s_stuff.claimed) return false;
+  s_stuff.claimed = true;
+  /* Its watcher's program does not fit beside the hotspots', nor theirs beside
+   * it (a width that is not theirs): what it had taken by then stays taken. */
+  const bool fits = s_machines == 0;
+  if (s_machines < MDFW_MACHINES) s_machines++;
+  s_stuff.on = fits;
+  romemul_stuffWatch(fits);
+  return fits;
+#endif
+}
+
+void romemul_stuffStream(const uint8_t *bytes, uint32_t count) {
+  if (!s_stuff.on) return;
+  s_stuff.next = bytes;
+  s_stuff.left = count;
+  s_stuff.count = 0;
+  stuff_fill();
+}
+
+uint32_t romemul_stuffLeft(void) {
+  if (s_stuff.left) mdfw_idle(STUFF_POLL_LEFT);
+  return s_stuff.left;
+}
+
+uint32_t romemul_stuffFifoLevel(void) {
+  if (s_stuff.count) mdfw_idle(STUFF_POLL_LEVEL);
+  return s_stuff.count;
 }
