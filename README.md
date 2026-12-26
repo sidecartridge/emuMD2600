@@ -43,6 +43,7 @@ a run needs no window, so it can be a test that runs by itself.
 | --- | --- |
 | Serving a ROM | 4 KB, changed live by the firmware, PAL and NTSC |
 | Bank switching | F8, F6, F4, EF, DF, BF, JANE, F0, UA, 0840, E0, 3F and FE; the Superchip, FA and CV, with RAM; DPC+ without its ARM code |
+| Bus stuffing | the TIA gets the 6507's byte with the zeros of the board's |
 | Command channel | the 6507 sends the board bytes, and what the joysticks and switches do |
 | Booster | the way from your app to Booster and back, on one board: with [a stand-in](docs/GUIDE.md#booster-and-an-app), or your own build |
 | The board | both cores, 16 MB of flash, SELECT, UP and DOWN, both LEDs, reboots |

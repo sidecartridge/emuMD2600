@@ -24,6 +24,7 @@ static BanksPageWork s_work;
 static bool s_started;
 static uint32_t s_own, s_own_bits; /* watchers of the firmware's own, before the scheme's */
 static int s_after; /* one more, after it */
+static bool s_stuff; /* and asks for bus stuffing */
 static volatile bool s_reset;
 /* Started again after s_scheme, one after the other; which ones did. */
 static const BankScheme *s_again[4];
@@ -31,8 +32,10 @@ static bool s_twice; /* after s_reset, started once more */
 static unsigned s_restarts;
 static volatile bool s_tried;
 
+extern bool romemul_stuffStart(void);
 static void app_main(void) {
   romemul_start(s_rom[s_scheme->start]);
+  if (s_stuff) romemul_stuffStart();
   for (uint32_t i = 0; i < s_own; i++) romemul_hotspotGroupStart(0x800 + 0x40 * i, s_own_bits);
   s_started = banks_start(s_rom, s_scheme);
   s_after = s_own ? romemul_hotspotGroupStart(0xC00, s_own_bits) : 0;
@@ -553,6 +556,19 @@ static void check_shared(void) {
   s_own = 0;
 }
 
+/* Bus stuffing is not for these builds, and the run says so. */
+static void check_no_stuffing(void) {
+  s_stuff = true;
+  start(&F4, NULL, "");
+#ifdef VCSROM_MASK
+  CHECK(s_end_code == EMUMD2600_END_FAULT && strstr(s_end_why, "not with the drive mask"));
+#else
+  CHECK(s_end_code == EMUMD2600_END_FAULT && strstr(s_end_why, "no VCSROM_STUFF"));
+#endif
+  stop();
+  s_stuff = false;
+}
+
 /* What the pins have while a hotspot is read: with the mask, the bus's own. */
 static void check_pins(void) {
   start(&F4, NULL, "");
@@ -592,6 +608,7 @@ int main(void) {
 #endif
   check_refused();
   check_shared();
+  check_no_stuffing();
   check_pins();
 #ifdef VCSROM_MASK
   return test_result("banks_test, with the mask");

@@ -580,6 +580,36 @@ firmware reads them with `pio_sm_is_rx_fifo_empty(pio2, sm)` and
 - **The writing takes no emulated time**, so a part that the board would write too
   late is in time here.
 
+### Bus stuffing
+
+The board can choose the byte that a register of the TIA gets: the 6507 writes `$FF`
+through the TIA's mirror, `$40`-`$7F`, and the board pulls low the lines where its
+own byte has a 0. The TIA gets the two bytes ANDed.
+
+```c
+bool romemul_stuffStart(void);  /* after romemul_start() */
+void romemul_stuffStream(const uint8_t *bytes, uint32_t count);
+void romemul_stuffWatch(bool enabled);
+uint32_t romemul_stuffLeft(void);       /* bytes not read yet */
+uint32_t romemul_stuffFifoLevel(void);  /* read, and not used */
+```
+
+The firmware needs `VCSROM_STUFF=1` in its `defines`, as on the board, and has no
+drive mask: without the one or with the other, `romemul_stuffStart()` ends the run
+with an error. It returns false beside a bank-switching scheme's watchers or your own.
+
+- **A byte for each stuffed write**, in order, from the next one on. After the last
+  one the TIA gets the 6507's own. A new stream starts at once, whatever was left.
+- **The bytes are read while it plays**, four ahead, so they have to stay as they are.
+- **The board cannot tell a read from a write**, nor see A8-A11: a read of
+  `$40`-`$7F` uses a byte too, and so does a `pha` at `$0140`-`$017F`.
+- **It looks at the first access outside the cartridge**, and not again until the
+  6507 has read the cartridge. Until then it keeps the lines low, over the RAM's
+  bytes too: code that stuffs runs from the cartridge.
+- **What a pass does not say.** On the board the 6507 and the cartridge drive the
+  same lines against each other, which some consoles may not stand. A run here says
+  nothing about that, nor about whether the byte is there in time.
+
 ### The command channel
 
 The 6507 sends the board a byte by reading an address of the command page, and

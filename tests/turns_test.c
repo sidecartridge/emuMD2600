@@ -27,6 +27,11 @@
 extern bool romemul_start(const uint8_t *rom);
 extern int romemul_hotspotStart(uint32_t first);
 extern int romemul_hotspotGroupStart(uint32_t first, uint32_t bits);
+extern bool romemul_stuffStart(void);
+extern void romemul_stuffStream(const uint8_t *bytes, uint32_t count);
+extern void romemul_stuffWatch(bool enabled);
+extern uint32_t romemul_stuffLeft(void);
+extern uint32_t romemul_stuffFifoLevel(void);
 extern int romemul_watchStart(uint32_t addr);
 extern uint32_t romemul_watchTake(int watch);
 
@@ -157,6 +162,146 @@ static void check_full(void) {
   }
   console_until_us(2000);
   CHECK(s_left == 4 && s_entered[0] == 0x400 && s_entered[3] == 0x403);
+  stop();
+}
+
+/* ---- Bus stuffing -------------------------------------------------------- */
+
+static uint8_t s_bytes[8]; /* s_left: what is left, and in the FIFO */
+static volatile unsigned s_order;
+static uint32_t s_ended_at;
+
+static void fw_stuff(void) {
+  s_no_more = !romemul_stuffStart(); /* not before the engine */
+  serve();
+  s_no_more = s_no_more && romemul_stuffStart() && !romemul_stuffStart() &&
+              romemul_hotspotStart(0) < 0 && !romemul_stuffLeft() && !romemul_stuffFifoLevel();
+  for (;;) {
+    tight_loop_contents();
+    const unsigned done = s_order;
+    s_order = 0;
+    if (done == 1) romemul_stuffStream(s_bytes, 6);
+    if (done == 2) romemul_stuffStream(s_bytes + 6, 2);
+    if (done == 3) romemul_stuffWatch(false);
+    if (done == 4) romemul_stuffWatch(true);
+    if (done == 6) { /* asking for both is no loop */
+      s_left = romemul_stuffLeft();
+      s_left = s_left * 10u + romemul_stuffFifoLevel();
+      romemul_stuffStream(s_bytes + 6, 2);
+    }
+    if (done == 5) {
+      romemul_stuffStream(s_bytes, 6);
+      while (romemul_stuffLeft()) tight_loop_contents();
+      s_ended_at = (uint32_t)mdfw_cycle();
+      while (romemul_stuffFifoLevel()) tight_loop_contents();
+      s_ended_at = (uint32_t)mdfw_cycle() - s_ended_at;
+    }
+  }
+}
+
+/* What the TIA gets of a byte that the 6507 writes. */
+static uint8_t store(uint16_t addr, uint8_t data) {
+  console_read(0x1000);
+  const emumd2600_answer_t a = console_cycle(addr, data, 1);
+  CHECK(!(a.data & a.drive)); /* it never drives a one */
+  return data & (a.data | (uint8_t)~a.drive);
+}
+static uint8_t low(uint16_t addr) { return console_cycle(addr, 0xFF, 0).drive; }
+/* The firmware does it at the end of the next cycle. */
+static void soon(unsigned n) {
+  s_order = n;
+  mdfw_wake_idle();
+}
+static void order(unsigned n) {
+  soon(n);
+  console_read(0x1000);
+}
+
+static void check_stuff(const char *options) {
+  static const uint8_t bytes[8] = {0x00, 0xA5, 0x5A, 0x0F, 0xF0, 0x81, 0x3C, 0xC3};
+  memcpy(s_bytes, bytes, sizeof(bytes));
+  s_order = 0;
+  start(fw_stuff, options);
+  CHECK(s_no_more);
+  CHECK(store(0x5B, 0xFF) == 0xFF); /* an empty stream */
+  order(1);
+  s_bytes[3] = 0; /* read ahead; the fifth byte is not */
+  s_bytes[4] = 0x77;
+  CHECK(store(0x40, 0xFF) == 0x00 && store(0x7F, 0xFF) == 0xA5);
+  CHECK((uint8_t)(gpio_get_all64() >> 32) == 0xA5); /* and so do the pins */
+  /* Another register, the RAM, the cartridge, and A8-A11, which it does not see. */
+  CHECK(store(0x1B, 0xFF) == 0xFF && store(0x80, 0xFF) == 0xFF && store(0xC0, 0xFF) == 0xFF);
+  CHECK(console_read(0x1040) == s_rom[0x40]);
+  CHECK(store(0x0F5B, 0xF0) == 0x50); /* a zero of the 6507's stays */
+  CHECK(store(0x5B, 0xFF) == 0x0F && store(0x5B, 0xFF) == 0x77 && store(0x5B, 0xFF) == 0x81);
+  CHECK(store(0x5B, 0xFF) == 0xFF); /* past the end */
+  /* From the next one on, whatever was left; a read takes one too. */
+  order(1);
+  CHECK(store(0x5B, 0xFF) == 0x00);
+  order(2);
+  console_read(0x1000);
+  const emumd2600_answer_t read = console_cycle(0x4C, 0xFF, 0);
+  CHECK(read.data == 0 && read.drive == 0xC3);
+  /* Held until the cartridge is read; only the first cycle out of it counts. */
+  CHECK(console_cycle(0x80, 0xFF, 0).drive == 0xC3 && console_cycle(0x5B, 0xFF, 1).drive == 0xC3);
+  CHECK(console_read(0x1001) == s_rom[1]);
+  CHECK(console_cycle(0x80, 0xFF, 0).drive == 0 && console_cycle(0x5B, 0xFF, 1).drive == 0);
+  CHECK(store(0x5B, 0xFF) == 0xC3);
+  /* The watcher off, and on: it goes on from where it was. */
+  order(1);
+  order(3);
+  CHECK(store(0x5B, 0xFF) == 0xFF);
+  order(4);
+  CHECK(store(0x5B, 0xFF) == 0x00);
+  order(1);
+  order(3); /* off with A12 high, it looks as soon as it is on */
+  soon(4);
+  CHECK(low(0x80) == 0 && low(0x5B) == 0xFF);
+  console_read(0x1000);
+  soon(3); /* off once it has looked, it waits for A12 high first */
+  CHECK(low(0x80) == 0);
+  console_read(0x1000);
+  soon(4);
+  CHECK(low(0x80) == 0 && low(0x5B) == 0);
+  console_read(0x1000);
+  soon(3);
+  CHECK(low(0x80) == 0);
+  order(4); /* and here it has it at once */
+  CHECK(low(0x5B) == 0x5A);
+  /* What it holds stays, with the watcher off or another stream. */
+  soon(3);
+  CHECK(low(0x80) == 0x5A);
+  soon(2);
+  CHECK(low(0x80) == 0x5A && low(0x80) == 0x5A);
+  order(4);
+  CHECK(store(0x5B, 0xFF) == 0x3C && store(0x5B, 0xFF) == 0xC3);
+  /* A stream that comes after the look is for the next one. */
+  console_read(0x1000);
+  soon(1);
+  CHECK(low(0x5B) == 0 && low(0x5B) == 0);
+  order(6);
+  CHECK(s_left == 24 && store(0x5B, 0xFF) == 0x3C && store(0x5B, 0xFF) == 0xC3);
+  /* A loop that waits for the end of the stream: the FIFO has the last four. */
+  order(5);
+  for (unsigned i = 0; i < 6; i++) store(0x5B, 0xFF);
+  console_read(0x1000);
+  CHECK(s_ended_at == 8);
+  CHECK(!s_end_code);
+  stop();
+}
+
+/* Not beside a hotspot's watcher; what it took stays taken. */
+static void fw_stuff_late(void) {
+  serve();
+  s_no_more = romemul_hotspotStart(0) == 0 && !romemul_stuffStart() && !romemul_stuffStart() &&
+              romemul_hotspotStart(REGION) == 2;
+  romemul_stuffStream(s_bytes, 6);
+  romemul_stuffWatch(true);
+}
+static void check_stuff_late(void) {
+  s_no_more = false;
+  start(fw_stuff_late, "");
+  CHECK(s_no_more && store(0x5B, 0xFF) == 0xFF);
   stop();
 }
 
@@ -883,6 +1028,9 @@ int main(int argc, char **argv) {
   check_stream("");
   check_stream("every_cycle=1");
   check_full();
+  check_stuff("");
+  check_stuff("every_cycle=1");
+  check_stuff_late();
   check_wake_idle();
   check_clock();
   check_waits();
