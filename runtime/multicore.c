@@ -10,6 +10,7 @@
  *              plain variables enough here.
  */
 
+#include "engine.h"
 #include "hardware/sync.h"
 #include "pico.h"
 #include "pico/multicore.h"
@@ -129,6 +130,7 @@ bool multicore_fifo_rvalid(void) {
   fifo_t *f = fifo_in();
   if (has_word(f)) mdfw_spin();
   else mdfw_idle(MDFW_POLL_FIFO_IN);
+  if (has_word(f)) mdfw_found();
   return has_word(f);
 }
 
@@ -174,6 +176,7 @@ void multicore_launch_core1_with_stack(void (*entry)(void), uint32_t *stack_bott
 /* Stops core 1 where it waits. */
 void multicore_reset_core1(void) {
   mdfw_core_stop(1);
+  mdfw_banks_stopped();
   s_irqs_off[1] = 0;
 }
 

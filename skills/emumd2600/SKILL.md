@@ -7,7 +7,8 @@ description: Build and run Atari 2600 Multi-device (RP2350) firmware on this com
 
 `mdfw` compiles a firmware's own C for this computer as a `.mdfw`, which Stella
 runs as the cartridge. The runtime stands in for the Pico SDK and the board. It is
-not RP2350 emulation: the `.uf2` is not used, and the firmware takes no time.
+not RP2350 emulation: the `.uf2` is not used, and the firmware takes no time, or what
+`mdfw.ini`'s `[time]` declares (the guide's Time).
 **Never conclude anything about speed or timing from a run.**
 
 ## Find the tool

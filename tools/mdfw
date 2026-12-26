@@ -127,6 +127,13 @@ class Project:
             self.variables.setdefault(src, []).append(expr)
         self.cxxflags = shlex.split(self.get("compile", "cxxflags"))
         self.ldflags = shlex.split(self.get("compile", "ldflags") or "")
+        # [time]: the durations of the board's work, in us (runtime/durations.h).
+        self.time = {} if cp.has_section("time") else None
+        for key, us in cp.items("time") if cp.has_section("time") else []:
+            if key not in ("work", "page", "boot") or not us.strip().isdecimal():
+                fail("%s: [time] %s = %s: work, page or boot, and whole microseconds"
+                     % (os.path.basename(self.ini), key, us))
+            self.time[key] = int(us)
         # [wifi]: the Pico W's Wi-Fi, through this computer's network.
         self.wifi = cp.has_section("wifi")
         self.lwip = self.path(self.get("wifi", "lwip")) if self.get("wifi", "lwip") else None
@@ -238,6 +245,9 @@ def compile_flags(proj):
         flags.append('-DMDFW_VERSION="%s"' % proj.version.replace('"', '\\"'))
     if proj.uuid:
         flags.append('-DMDFW_UUID="%s"' % proj.uuid)
+    if proj.time is not None:
+        flags += ["-DMDFW_TIME=1"] + ["-DMDFW_TIME_%s=%s" % (k.upper(), v)
+                                      for k, v in sorted(proj.time.items())]
     trigger = handover_trigger(proj)
     if trigger:
         flags.append("-DMDFW_HANDOVER_TRIGGER=" + trigger)
@@ -562,6 +572,13 @@ cflags = -O2
 ; report =
 ;   src/main.c: frames
 ;   src/main.c: state.lives
+
+; The time that the board takes, in microseconds: declared here, not measured.
+; Without this section it takes none. See the guide's Time.
+[time]
+work = 330   ; what a core does at once, if it writes in the served ROM
+page = 80    ; core 1's page work
+boot = 8000  ; from a reboot to main()
 
 ; The Pico W's Wi-Fi, through this computer's network (needs libslirp).
 ; Your lwipopts.h has to be in an include folder above.

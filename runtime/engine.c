@@ -7,10 +7,12 @@
  *              firmware's romemul.c and its PIO programs, with the functions
  *              of romemul.h. It serves the firmware's own memory, read at
  *              each cycle, so what the firmware writes there is what the 6507
- *              reads. It says nothing of the real one's timing.
+ *              reads: at once, or in its time (durations.h). It says nothing
+ *              of the real one's timing.
  */
 #include "engine.h"
 
+#include "durations.h"
 #include "hardware/pio.h"
 #include "pico.h"
 #include "runtime.h"
@@ -98,6 +100,7 @@ void mdfw_engine_reset(void) {
   s_switched = false;
   mdfw_banks_reset();
   mdfw_channel_reset();
+  mdfw_time_reset();
 }
 
 uint16_t mdfw_engine_addr(void) { return s_addr; }
@@ -167,6 +170,7 @@ static void stuff_cycle(uint16_t addr) {
 
 void mdfw_engine_cycle(uint16_t addr) {
   s_addr = addr;
+  mdfw_time_land();
   mdfw_banks_cycle(addr);
   mdfw_channel_cycle(addr);
   watch_groups(addr);
@@ -186,7 +190,8 @@ emumd2600_answer_t mdfw_engine_answer(void) {
   if (!mdfw_engine_live()) return (emumd2600_answer_t){0, 0};
   if (!(s_addr & CE)) return (emumd2600_answer_t){0, s_stuff.low};
   const uint32_t offset = s_addr & OFFSET_MASK;
-  const RomemulEntry e = s_rom[offset / QUARTER][offset];
+  const RomemulEntry *at = &s_rom[offset / QUARTER][offset];
+  const RomemulEntry e = mdfw_time_on() ? (RomemulEntry)mdfw_time_entry(at) : *at;
   return (emumd2600_answer_t){(uint8_t)e, (uint8_t)ENTRY_DRIVE(e)};
 }
 
@@ -199,6 +204,8 @@ bool romemul_start(const RomemulEntry *rom) {
     return false;
   }
   for (uint32_t q = 0; q < MDFW_QUARTERS; q++) s_rom[q] = rom;
+  mdfw_time_serve(rom, ROMEMUL_ROM_SIZE);
+  for (uint32_t i = 0; i < ROMEMUL_ROM_SIZE; i++) mdfw_time_landed(&rom[i]); /* before it served */
   return true;
 }
 
@@ -224,6 +231,7 @@ uint32_t romemul_watchTake(int watchSm) {
   if (watchSm < 1 || watchSm > WATCHERS) panic("romemul_watchTake(%d): no such watcher", watchSm);
   watch_t *w = &s_watch[watchSm - 1];
   if (!w->events) mdfw_idle(MDFW_POLL_WATCH + (unsigned)watchSm - 1u);
+  if (w->events) mdfw_found();
   const uint32_t events = w->events;
   w->events = 0;
   return events;
@@ -247,6 +255,7 @@ static group_t *group_of(PIO pio, uint sm) {
 bool pio_sm_is_rx_fifo_empty(PIO pio, uint sm) {
   const group_t *g = group_of(pio, sm);
   if (!g->count) mdfw_idle(GROUP_POLL(sm));
+  if (g->count) mdfw_found();
   return !g->count;
 }
 

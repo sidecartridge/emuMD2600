@@ -54,8 +54,10 @@ a run needs no window, so it can be a test that runs by itself.
 
 ## What a pass does not prove
 
-- **Timing.** The firmware takes no time here. A run shows that it does the right
-  thing, never that it does it in time for the 6507.
+- **Timing.** The firmware takes no time here, or [the time that you
+  declare](docs/GUIDE.md#time). A run shows that it does the right thing, and that the
+  6507 never reads a page half written if the board keeps to those times. Only your
+  board says whether it does.
 - **The hardware's own code.** This is not an RP2350 emulator, and your `.uf2` is not
   used. The bus engine, PIO and DMA are a model, and the radio is not emulated.
 
