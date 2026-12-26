@@ -113,18 +113,18 @@ static void end_run(int code, const char *why) {
   if (s_host && s_host->end_run) s_host->end_run(code, why);
 }
 
-static void fault_v(const char *what, const char *fmt, va_list ap) {
+static void fault_v(int code, const char *what, const char *fmt, va_list ap) {
   char why[500];
   const int n = snprintf(why, sizeof(why), "%s", what);
   vsnprintf(why + n, sizeof(why) - (size_t)n, fmt, ap);
   mdfw_log("%s", why);
-  end_run(EMUMD2600_END_FAULT, why);
+  end_run(code, why);
 }
 
 void mdfw_runtime_fault(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  fault_v("", fmt, ap);
+  fault_v(EMUMD2600_END_FAULT, "", fmt, ap);
   va_end(ap);
 }
 
@@ -143,7 +143,17 @@ static __attribute__((noreturn)) void leave(void) {
 void panic(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  fault_v("panic: ", fmt, ap);
+  fault_v(EMUMD2600_END_FAULT, "panic: ", fmt, ap);
+  va_end(ap);
+  leave();
+}
+
+static bool s_power_gone; /* shutdown() is not called */
+void mdfw_runtime_power_cut(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  s_power_gone = true;
+  fault_v(EMUMD2600_END_POWER_CUT, "the power was cut ", fmt, ap);
   va_end(ap);
   leave();
 }
@@ -173,15 +183,17 @@ const char *mdfw_option(const char *key) {
    * line, or separated by semicolons, so either ends one. */
   const char *found = NULL;
   size_t found_len = 0;
-  while (*p) {
+  for (uint64_t one = 1; *p; one <<= 1) {
     const size_t len = strcspn(p, "\n;");
     const char *eol = p[len] ? p + len : NULL;
     if (len > klen && p[klen] == '=' && strncmp(p, key, klen) == 0) {
       found = p + klen + 1;
       found_len = len - klen - 1;
+      mdfw_board->options_read |= one;
     } else if (len == klen && strncmp(p, key, klen) == 0) {
       found = "1";
       found_len = 1;
+      mdfw_board->options_read |= one;
     }
     p += len + (eol ? 1 : 0);
   }
@@ -190,6 +202,22 @@ const char *mdfw_option(const char *key) {
   memcpy(value, found, found_len);
   value[found_len] = 0;
   return value;
+}
+
+/* Neither image asked for it: misspelt, or for something that did not happen.
+ * Once, with the library's end, as a power-off may not be the run's. The host
+ * is no longer there. */
+__attribute__((destructor)) static void unread_options(void) {
+  if (mdfw_board != &s_board) return; /* the app's says it for both */
+  const char *p = s_options;
+  for (int i = 0; *p && i < 64; i++) {
+    const size_t len = strcspn(p, "\n;");
+    if (len && !(s_board.options_read >> i & 1u)) {
+      fprintf(stderr, "%s: warning: nothing read the option %.*s\n",
+              mdfw_app.name ? mdfw_app.name : "MD", (int)len, p);
+    }
+    p += len + (p[len] ? 1 : 0);
+  }
 }
 
 int mdfw_option_int(const char *key, int def) {
@@ -265,7 +293,7 @@ static void boot(const emumd2600_host_t *host, start_t start) {
   while (n > 1 && s_sd_root[n - 1] == '/') s_sd_root[--n] = 0;
 
   /* What a test built as one program still holds from its last run. */
-  s_ended = s_reboot_pending = s_change = s_started = false;
+  s_power_gone = s_ended = s_reboot_pending = s_change = s_started = false;
   if (cold) mdfw_board->reboot_at = MDFW_NEVER; /* a watchdog counts on in the other image */
   s_init_rc = 0;
   const char *contention = mdfw_option("contention");
@@ -287,7 +315,8 @@ static void boot(const emumd2600_host_t *host, start_t start) {
 
 static void shut_down(void) {
   if (!s_on) return;
-  if (mdfw_app.shutdown) mdfw_app.shutdown();
+  if (!s_can_leave) mdfw_runtime_flash_no_cut();
+  if (mdfw_app.shutdown && !s_power_gone) mdfw_app.shutdown();
   log_end();
   s_on = false;
   mdfw_core_stop(0);
@@ -508,6 +537,8 @@ static const emumd2600_variable_t *all_variables(void) {
       {"mdfw.served", &s_board.served, sizeof(s_board.served)},
       {"mdfw.dark_reads", &s_board.dark_reads, sizeof(s_board.dark_reads)},
       {"mdfw.declared_time", &s_board.declared_time, sizeof(s_board.declared_time)},
+      {"mdfw.flash_writes", &s_board.flash_writes, sizeof(s_board.flash_writes)},
+      {"mdfw.slot", &s_board.slot, sizeof(s_board.slot)},
       {"mdfw.emul_led", &s_board.leds[0].on, sizeof(s_board.leds[0].on)},
       {"mdfw.emul_led_changes", &s_board.leds[0].changes, sizeof(s_board.leds[0].changes)},
       {"mdfw.vol_led", &s_board.leds[1].on, sizeof(s_board.leds[1].on)},
@@ -590,6 +621,7 @@ static int plugin_power_on(const emumd2600_host_t *host, uint64_t cycle) {
   s_board.contentions = s_board.served = 0;
   s_board.dark_reads = s_board.changes = 0;
   s_board.declared_time = 0;
+  s_board.flash_writes = 0;
   boot(host, COLD);
   const char *path = mdfw_option("booster");
   if (path && *path) {

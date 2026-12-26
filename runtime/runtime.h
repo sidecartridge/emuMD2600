@@ -30,6 +30,7 @@ typedef struct {
                           * what starts */
   uint64_t console_at;   /* a cold console's first read, MDFW_NEVER with no
                           * [time]; 0: the boot alone is longer */
+  uint64_t options_read; /* a bit for each of the run's options, in their order */
   uint64_t reboot_at;    /* the watchdog: the cycle it reboots at */
   uint64_t reboot_delay; /* and what watchdog_update() gives it again */
   watchdog_hw_t watchdog;
@@ -38,6 +39,8 @@ typedef struct {
                        * finger stays there when the power goes */
   /* The rest is for the report, from power-on. */
   uint8_t declared_time; /* durations.h: 1 the app's image, 2 Booster's */
+  uint32_t flash_writes; /* sectors erased and pages programmed */
+  uint8_t slot;          /* flash.c: whether the board could start from it */
   uint64_t contentions;
   uint64_t served;     /* a hash of every cycle and its answer */
   uint32_t dark_reads; /* the 6507's reads of a cartridge that serves nothing */
@@ -97,7 +100,9 @@ bool mdfw_runtime_pins_irq(void);      /* true if a handler was called */
 
 void mdfw_runtime_watchdog_power_on(bool cold);
 void mdfw_runtime_flash_power_on(void);
+void mdfw_runtime_power_cut(const char *fmt, ...) __attribute__((format(printf, 1, 2), noreturn));
 void mdfw_runtime_flash_power_off(void);
+void mdfw_runtime_flash_no_cut(void);
 /* For two images (image.h): it came from the other one; Booster's first words,
  * if it has none; and the app to boot, NULL if that is none. */
 void mdfw_runtime_flash_given(void);

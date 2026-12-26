@@ -54,12 +54,13 @@ says and runs that. Anything after `--` goes to Stella as it is:
 | 0 | every frame was run |
 | 1, 2 | `mdfw` or Stella could not start: read the message |
 | 3 | the ROM is missing or is not one, or the script or `--trace-at` cannot be read |
-| 4 | the picture, the report, the recording or the trace could not be saved |
+| 4 | the picture, the report, the recording or the trace could not be saved, or [a frame to save](#a-script-of-what-is-pressed) never came |
 | 5 | told to quit before the last frame |
 | 6 | the emulation stopped by itself |
 | 10 | a `.mdfw`'s board jumped to Booster, and there was none (`--booster`) |
 | 11 | it drove the bus while the 6507 was writing |
 | 12 | its firmware failed |
+| 13 | [the power was cut](#the-power-cut), as asked |
 | 16 to 99 | its firmware ended the run with this code |
 | 124 | `--timeout` |
 | 128 + N | stopped by signal N: a crash |
@@ -113,10 +114,17 @@ board's buttons, frame by frame:
 | `FRAME difficulty0 a\|b` | player 0's difficulty switch; `difficulty1` for player 1's |
 | `FRAME board [select] [up] [down]` | the Multi-device's own buttons, beside the options `select=`, `up=` and `down=` |
 | `FRAME set NAME VALUE` | writes a variable of `mdfw.ini`'s `[variables]`, by the name the report gives it: a whole number, `31` or `0x1F`. Written once: the firmware may change it after. A `const` one crashes the run |
+| `FRAME screenshot FILE` | saves the picture of that frame |
+| `FRAME report FILE` | saves the report up to the end of that frame |
 
 - **Frames** count from 0, as in the report's `lines`, and the lines go in their
   order. A frame begins when the ROM ends its VSYNC. A change is there from the
   start of its frame, and what is held stays until another line for the same thing.
+- **What a frame saves** is what a run that ends there would (`--frames 60` for frame
+  59), once the frame is drawn, whatever its place among that frame's lines. Two frames
+  in a row show the whole of a screen that draws half of itself in each. If the run ends
+  before the frame, there is no file, not even one from before, and a message says so.
+  With `-resetat` at that frame, it is saved before the console goes off.
 - **At power-on** the board starts before frame 0, so `0 board select` is a press
   after it. To hold a button from power-on, use `-O select=0+1000`.
 - **Until its first line** everything is as Stella starts it: nothing held, colour,
@@ -163,6 +171,9 @@ tools/mdfw run --tv pal --headless --frames 20 --trace run.trace tests/rom/trace
   `-resetat`, where `cycle` starts again at 0 and `frame` goes on. A real 6507 spends
   some cycles more there, which Stella does not have. A board that restarts leaves no
   line, as the 6507 does not stop.
+- **A plug-in's own `cycle`** (`include/emumd2600_plugin.h`) is one more: there the two reads
+  of the reset vector have a cycle each, and here the same one. It does not start again
+  at a reset, where it gets another.
 - **`# end` counts the accesses**, however the run ended. A file without it was cut: a
   crash, `--timeout`, or a disk that filled up, which ends the run with status 4. A run
   that could not start has no file.
@@ -193,6 +204,7 @@ emu/emumd2600/tools/mdfw skill install   # for coding agents, if you use them
 | (`mdfw` is `emu/emumd2600/tools/mdfw`) | |
 | `mdfw init [DIR]` | add `mdfw.ini` and the glue file |
 | `mdfw build` | build the `.mdfw` that `mdfw.ini` describes, in `build/` |
+| `mdfw build --replace OLD.c=NEW.c -o FILE` | the same with one source replaced: see below |
 | `mdfw run [FILE]` | run a ROM or a `.mdfw`; with no file, build and run `mdfw.ini`'s |
 | `mdfw info FILE.mdfw` | its name, version and interface |
 | `mdfw stella` | build Stella; `--list` and `--prune` look after the cache |
@@ -206,6 +218,12 @@ emu/emumd2600/tools/mdfw skill install   # for coding agents, if you use them
 3. `mdfw build`. If a function is undefined, a source that you left out has it:
    add it, or define a stand-in.
 
+A test needs a build that fails it. `--replace OLD.c=NEW.c` compiles `NEW.c` in the
+place of a source, named as in `mdfw.ini`. `NEW.c` stays where it is, and is often a few
+lines that change something and then include the original; the headers beside the
+original are found, and its `[variables]` still work. It is a build apart, in a folder of
+its own, and the usual one stays as it was. With no `-o`, it is in that folder too.
+
 With no firmware yet, copy `firmware` and `rom` from `examples/hello`, and its
 `[sources]` and `[compile]`. The 2600 program is `rom/hello.asm`. `rom/Makefile`
 assembles it, with DASM or the Atari 2600 toolkit's container, into the header
@@ -213,7 +231,8 @@ that `main.c` includes.
 
 `mdfw init` writes the keys of `mdfw.ini` with their explanation. It leaves out
 three: `build_dir` in `[firmware]` (`build/mdfw`), `ldflags` in `[compile]`, and
-`stella` in `[run]`, another Stella to run. With no `uuid`, a `uuid.txt` beside
+`stella` in `[run]`, another Stella to run. A section or a key that is not one of
+those gets a warning. With no `uuid`, a `uuid.txt` beside
 `mdfw.ini` is read. Besides:
 
 - **Headers** are looked for in your `shims`, then in the runtime's own (the Pico
@@ -254,6 +273,7 @@ These options are the runtime's:
 | `-O` | |
 | --- | --- |
 | `flash=FILE` | what the flash holds at power-on; `flash_save=1` also saves it there |
+| `flash.cut=N` | [cut the power](#the-power-cut) at flash write N |
 | `settings=0` | do not make Booster's settings |
 | `select=MS[+HOLD],...` | press SELECT at MS milliseconds from power-on, for HOLD (200); the same for `up=` and `down=`. `select=0+1000` holds it from power-on |
 | `contention=count` | count the writes to an address the board drives (`mdfw.contentions`), instead of ending the run at the first |
@@ -262,6 +282,8 @@ These options are the runtime's:
 | `time.slow=N` | the works, the page works and the flash take N times as long |
 | `channel.late=US` | the board hears each byte of the [command channel](#the-command-channel) that much later; `never`: not at all. With or without `[time]` |
 | `every_cycle=1` | wake a core that waits at every cycle, for a test: slow. The 6507 sees the same if the firmware's loops use the bus, a watcher, a FIFO, a lock, the command channel or `time_reached()` |
+
+An option that nothing reads, as a misspelt one, gets a warning when the run ends.
 
 Stella's saved states, time machine and format changes are off with a `.mdfw`:
 its program cannot go back, and it was told the format at power-on. Reloading
@@ -361,6 +383,27 @@ start on the board may take less, or more. A program that is still reading the
 cartridge runs wild, as it would there, and the report's `mdfw.dark_reads`, the
 6507's reads of a cartridge that served nothing, is not 0. The example leaves the cartridge first, and
 `examples/hello/mdfw-fails.ini` builds one that comes back too soon.
+
+### The power cut
+
+```sh
+tools/mdfw run ... -O flash=f.bin -O flash_save=1 -O flash.cut=12 app.mdfw   # status 13
+tools/mdfw run ... -O flash=f.bin -O settings=0 app.mdfw                     # the power is back
+```
+
+- **N counts** each sector erased and each page programmed since power-on, also inside one
+  call, through reboots and by both images. The one that it names **is not done**, nor what
+  comes after, and the run ends with status 13. The report's `board` says which it was
+  and its address. A run with no cut has the total in `mdfw.flash_writes`.
+- **The next run** is the power-on: it has the flash and the card as they were left, and
+  no more. Without `settings=0`, a settings sector left blank gets Booster's settings made. With
+  Booster, `mdfw.in_booster` says which image runs.
+- **A copy of an app** is not what the next run starts, as the app is the `.mdfw` that you
+  give. So look at `mdfw.slot` in the run that was cut: 0, nothing wrote the slot's first
+  sector; 1, there is an image's mark in it; 2, there is none, and the real board would
+  wait in BOOTSEL. An image with its mark may be incomplete all the same.
+- **It is a model:** a write is done or it is not. What a chip has after an erase that was
+  interrupted is not known from here.
 
 ### Booster and an app
 

@@ -22,7 +22,9 @@ bool romemul_start(const uint8_t *rom);
 static uint8_t s_rom[4096] __attribute__((aligned(4096)));
 static void (*s_main)(void);
 static void app_main(void) { s_main(); }
-const mdfw_app_t mdfw_app = {.name = "board", .version = "v0", .main = app_main};
+static void (*s_shutdown)(void);
+static void app_shutdown(void) { if (s_shutdown) s_shutdown(); }
+const mdfw_app_t mdfw_app = {.name = "board", .version = "v0", .main = app_main, .shutdown = app_shutdown};
 
 static void start(void (*fw)(void), const char *options) {
   s_main = fw;
@@ -373,9 +375,10 @@ static void fw_jump(void) {
   for (;;) sleep_ms(1);
 }
 
+extern uint8_t mdfw_flash[MDFW_FLASH_BYTES];
+
 static void check_booster(void) {
   /* The flash is blank at the first power-on only. */
-  extern uint8_t mdfw_flash[MDFW_FLASH_BYTES];
   static const char file[] = "build/board_test.flash";
   FILE *f = fopen(file, "wb");
   const uint32_t vectors[2] = {0x20082000, 0x108001F5};
@@ -390,6 +393,74 @@ static void check_booster(void) {
                                            "01234567-89ab-4cde-8f01-23456789abcd"));
   CHECK(setting("TV_STANDARD") && !strcmp(setting("TV_STANDARD"), "PAL"));
   CHECK(!setting("NOT_THERE"));
+}
+
+/* ---- The power is cut --------------------------------------------------- */
+
+static uint32_t s_at;
+static volatile unsigned s_past;
+/* Three sectors in one call, a reboot, and two pages. */
+static void fw_write(void) {
+  static const uint8_t mark[2 * FLASH_PAGE_SIZE] = {0xD3, 0xDE, 0xFF, 0xFF};
+  if (!watchdog_caused_reboot()) {
+    flash_range_erase(s_at, 3 * FLASH_SECTOR_SIZE);
+    watchdog_reboot(0, 0, 0);
+  }
+  flash_range_program(s_at, mark, sizeof(mark));
+  s_past++;
+  romemul_start(s_rom);
+  for (;;) sleep_ms(1);
+}
+static void erase_more(void) { flash_range_erase(0x410000, FLASH_SECTOR_SIZE); }
+static void check_power_cut(void) {
+  static const struct {
+    uint32_t at;
+    int cut, sectors, pages, slot;
+  } cases[] = {{0x400000, 1, 0, 0, 0}, {0x400000, 3, 2, 0, 0}, {0x400000, 4, 3, 0, 0}, {0x400000, 5, 3, 1, 0},
+               {0x400000, 6, 3, 2, 0}, {0, 1, 0, 0, 0},        {0, 2, 1, 0, 2},        {0, 5, 3, 1, 1}};
+  for (unsigned n = 0; n < count_of(cases); n++) {
+    const int writes = cases[n].sectors + cases[n].pages;
+    char option[40];
+    snprintf(option, sizeof(option), "flash.cut=%d", cases[n].cut);
+    s_at = cases[n].at;
+    memset(mdfw_flash + s_at, 0x55, 3 * FLASH_SECTOR_SIZE);
+    mdfw_board->slot = 0;
+    s_past = 0;
+    start(fw_write, option);
+    console_until_us(20000); /* past the reboot */
+    CHECK(s_end_code == (writes < 5 ? EMUMD2600_END_POWER_CUT : 0) && s_past == (writes == 5));
+    CHECK(mdfw_board->flash_writes == (uint32_t)writes && mdfw_board->slot == cases[n].slot);
+    CHECK(!strstr(s_end_why, "no image") == (cases[n].slot != 2));
+    for (int i = 0; i < 3; i++) {
+      const uint8_t *sector = mdfw_flash + s_at + i * FLASH_SECTOR_SIZE;
+      CHECK(sector[FLASH_SECTOR_SIZE - 1] == (i < cases[n].sectors ? 0xFF : 0x55));
+      if (i == 0) CHECK(sector[0] == (cases[n].pages ? 0xD3 : cases[n].sectors ? 0xFF : 0x55));
+    }
+    CHECK(mdfw_flash[s_at + FLASH_PAGE_SIZE] == (cases[n].pages == 2 ? 0 : cases[n].sectors ? 0xFF : 0x55));
+    stop();
+    memset(mdfw_flash + s_at, 0xFF, 3 * FLASH_SECTOR_SIZE);
+  }
+  /* A shutdown() is not called with no power, and cannot be cut at the end: the
+   * reboot's is the 4th write, and the run's the 7th. */
+  for (int cut = 3; cut < 8; cut += cut == 3 ? 1 : 3) {
+    s_at = 0x400000;
+    s_shutdown = erase_more;
+    start(fw_write, cut == 3 ? "flash.cut=3" : cut == 4 ? "flash.cut=4" : "flash.cut=7");
+    console_until_us(20000);
+    mdfw_flash[0x410000] = 0x55;
+    CHECK(s_end_code == (cut < 7 ? EMUMD2600_END_POWER_CUT : 0));
+    stop();
+    CHECK(mdfw_flash[0x410000] == (cut < 7 ? 0x55 : 0xFF));
+    s_shutdown = NULL;
+    memset(mdfw_flash + s_at, 0xFF, 3 * FLASH_SECTOR_SIZE);
+    mdfw_flash[0x410000] = 0xFF;
+  }
+  static const char *wrong[] = {"flash.cut=0", "flash.cut=", "flash.cut=-1", "flash.cut=2x"};
+  for (unsigned n = 0; n < count_of(wrong); n++) {
+    start(fw_write, wrong[n]);
+    CHECK(s_end_code == EMUMD2600_END_FAULT);
+    stop();
+  }
 }
 
 /* ---- The watchdog's delay ----------------------------------------------- */
@@ -514,6 +585,7 @@ static void check_reboots(void) {
 
 int main(void) {
   check_booster(); /* first: the flash is read once */
+  check_power_cut();
   check_pins();
   check_buttons();
   check_script();

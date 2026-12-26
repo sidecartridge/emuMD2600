@@ -60,8 +60,11 @@ mdfw run --headless --tv pal --frames 300 --timeout 120 \
   `examples/booster` as a stand-in, and `-O launch=500`. The guide's "Booster and an
   app" says what to look at in the report.
 - Buttons: `-O select=1000,2000`, `up=`, `down=`, in milliseconds. A key that is
-  misspelt, or a time after the last frame, does nothing and says nothing. For the
-  joysticks and the console's switches, `--script FILE`.
+  misspelt gets a warning; a time after the last frame does nothing. For the
+  joysticks and the console's switches, `--script FILE`, which also saves the picture
+  and the report of any frame.
+- A build that must fail a test: `mdfw build --replace OLD.c=NEW.c -o FILE`.
+- `-O flash.cut=N` cuts the power at a flash write: the guide's "The power cut".
 - `--record film.avi` films it.
 - `--trace run.trace` writes each access of the 6507, and `--trace-at 1FF8-1FFF` only
   those: for a ROM that goes wrong, or to see what it asks of the cartridge.

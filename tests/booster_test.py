@@ -119,6 +119,45 @@ def check_kept_ram(tmp):
     assert (v["s_restarted"], v["s_colour"]) == (0, 0) and boards(j) == (0, 2, 0), v
 
 
+def check_power_cut(tmp):
+    """Booster's start writes the settings: a sector and 16 pages. The power goes
+    at one of them, and the next run, from that flash, says who starts."""
+    path = os.path.join(tmp, "cut.bin")
+    for n, status, what, writes, booster, feature in (
+            (1, 13, "erase of the sector", 0, 0, UUID),   # still the app's
+            (2, 13, "page", 1, 1, ""),                    # erased, and no more
+            (3, 13, "page", 2, 1, "BOOSTER"),             # its first page has them
+            (18, 0, None, 17, 1, "BOOSTER")):             # there are no more
+        if os.path.exists(path):
+            os.remove(path)
+        j, _, said = run(tmp, "cut%d" % n, "flash=" + path, "flash_save=1", "flash.cut=%d" % n,
+                         "select=0+100", status=status)
+        v = j["variables"]
+        assert (v["mdfw.flash_writes"], v["mdfw.slot"]) == (writes, 0), (n, v)
+        if what:
+            at = 0x10FFF000 + 256 * max(n - 2, 0)
+            assert j["board"] == {"code": 13, "why": "the power was cut at flash write %d, the %s "
+                                  "at 0x%08x, which is not done" % (n, what, at)}, j["board"]
+        with open(path, "rb") as f:
+            entry = f.read()[SETTINGS + 127 + 31:][:36]
+        assert entry.split(b"\0")[0].strip(b"\xff").decode() == feature, (n, entry)
+        j, _, _ = run(tmp, "after%d" % n, "flash=" + path, "settings=0")
+        assert boards(j) == (booster, booster, 0), (n, j["variables"])
+
+
+def check_unread(tmp):
+    """An option that neither image asks for is named, and no other: `launch` is
+    Booster's alone, and is read only once it starts."""
+    _, _, said = run(tmp, "unread", "select=0+100", "luanch=700", "time.slwo=2", "launch=300", "flash_save=0")
+    assert [l.split("read the option ")[1] for l in said.splitlines() if "nothing read" in l] \
+        == ["luanch=700", "time.slwo=2"], said
+    _, _, said = run(tmp, "read", "select=0+100", "launch=700")
+    assert "warning" not in said, said
+    # Nor is the run over when the console goes off and on.
+    _, _, said = run(tmp, "again", "down=1000", "launch=300", "luanch=1", frames=150, args=("--", "-resetat", "20"))
+    assert said.count("warning") == 1 and "option luanch=1" in said, said
+
+
 def check_held(tmp):
     """SELECT held through the restart that DOWN asks for: Booster once, and the
     next launch is the app's."""
@@ -246,6 +285,8 @@ CHECKS = [
     ("a script, with Booster", check_script),
     ("the settings choose", check_settings),
     ("the flash goes with the board", check_flash),
+    ("the power is cut at a flash write", check_power_cut),
+    ("an option that nothing reads", check_unread),
     ("the power off and on in Booster", check_power),
     ("two images share nothing", check_two_runtimes),
     ("no Booster", check_no_booster),
