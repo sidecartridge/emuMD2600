@@ -22,6 +22,8 @@ static RomemulEntry s_rom[16][4096] __attribute__((aligned(8192)));
 static const BankScheme *s_scheme;
 static BanksPageWork s_work;
 static bool s_started;
+static uint32_t s_own, s_own_bits; /* watchers of the firmware's own, before the scheme's */
+static int s_after; /* one more, after it */
 static volatile bool s_reset;
 /* Started again after s_scheme, one after the other; which ones did. */
 static const BankScheme *s_again[4];
@@ -31,7 +33,9 @@ static volatile bool s_tried;
 
 static void app_main(void) {
   romemul_start(s_rom[s_scheme->start]);
+  for (uint32_t i = 0; i < s_own; i++) romemul_hotspotGroupStart(0x800 + 0x40 * i, s_own_bits);
   s_started = banks_start(s_rom, s_scheme);
+  s_after = s_own ? romemul_hotspotGroupStart(0xC00, s_own_bits) : 0;
   banks_setPageWork(s_work);
   for (unsigned i = 0; s_again[i]; i++) {
     multicore_reset_core1();
@@ -525,6 +529,30 @@ static void check_refused(void) {
   }
 }
 
+/* A firmware's own watchers and a scheme's are the same four, of one width. */
+static void check_shared(void) {
+  static const struct {
+    uint32_t own, bits;
+    bool fits;
+    int after;
+  } c[] = {{2, 2, true, -1},   /* all four taken */
+           {3, 2, false, -1},  /* the refused scheme has the fourth */
+           {1, 3, false, 1}};  /* and none, if it is refused for its width */
+  for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+    s_own = c[i].own;
+    s_own_bits = c[i].bits;
+    start(&F4, NULL, "");
+    CHECK(s_started == c[i].fits && logged("earlier starts keep") == !c[i].fits);
+    CHECK(s_after == c[i].after);
+    if (s_started) {
+      console_cycle(0x1FF6, 0, 0);
+      CHECK(console_read(0x1000) == 2);
+    }
+    stop();
+  }
+  s_own = 0;
+}
+
 /* What the pins have while a hotspot is read: with the mask, the bus's own. */
 static void check_pins(void) {
   start(&F4, NULL, "");
@@ -563,6 +591,7 @@ int main(void) {
   check_fetchers();
 #endif
   check_refused();
+  check_shared();
   check_pins();
 #ifdef VCSROM_MASK
   return test_result("banks_test, with the mask");

@@ -119,6 +119,13 @@ def check_kept_ram(tmp):
     assert (v["s_restarted"], v["s_colour"]) == (0, 0) and boards(j) == (0, 2, 0), v
 
 
+def check_held(tmp):
+    """SELECT held through the restart that DOWN asks for: Booster once, and the
+    next launch is the app's."""
+    j, _, _ = run(tmp, "held", "down=1000", "select=1010+300", "launch=500", frames=150)
+    assert boards(j) == (0, 2, 0) and j["variables"]["s_frames"] > 0, j["variables"]
+
+
 def check_script(tmp):
     """The board's buttons and Booster's variables, from a run's script."""
     j, _, _ = run(tmp, "script", frames=150,
@@ -235,6 +242,7 @@ CHECKS = [
     ("there and back three times, PAL", check_there_and_back("pal")),
     ("there and back three times, NTSC", check_there_and_back("ntsc")),
     ("the RAM that a reboot keeps", check_kept_ram),
+    ("SELECT held on the way there", check_held),
     ("a script, with Booster", check_script),
     ("the settings choose", check_settings),
     ("the flash goes with the board", check_flash),

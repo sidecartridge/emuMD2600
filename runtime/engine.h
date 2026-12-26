@@ -48,6 +48,12 @@ void mdfw_engine_serve(const void *bank);
 void mdfw_engine_serve_quarters(uint32_t first, uint32_t count, const void *bank);
 void mdfw_engine_changed(void);
 bool mdfw_engine_switched(void);
+/* The watchers of hotspots, a scheme's and the firmware's own, share pio2's
+ * state machines, and its program, loaded for one width. Takes `count` and
+ * returns the first; or -1 with those that `room` had left taken, as the board
+ * takes them one by one. None is given back. */
+#define MDFW_MACHINES 4u
+int mdfw_engine_claim(uint32_t count, uint32_t bits, uint32_t room);
 /* banks.c's part of a cycle, and of a reset. */
 void mdfw_banks_cycle(uint16_t addr);
 void mdfw_banks_reset(void);

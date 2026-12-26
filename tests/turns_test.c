@@ -16,6 +16,7 @@
 #include "hardware/gpio.h"
 #include "hardware/structs/m33.h"
 #include "hardware/structs/sio.h"
+#include "hardware/pio.h"
 #include "hardware/watchdog.h"
 #include "pico/multicore.h"
 #include "pico/rand.h"
@@ -24,6 +25,8 @@
 #include "turns.h"
 
 extern bool romemul_start(const uint8_t *rom);
+extern int romemul_hotspotStart(uint32_t first);
+extern int romemul_hotspotGroupStart(uint32_t first, uint32_t bits);
 extern int romemul_watchStart(uint32_t addr);
 extern uint32_t romemul_watchTake(int watch);
 
@@ -73,6 +76,87 @@ static void check_follow(const char *options) {
   CHECK(s_nseen == 6);
   CHECK(s_seen[0] == 0xFFC && s_seen[1] == 0xFFD && s_seen[2] == 0 && s_seen[3] == 1 &&
         s_seen[4] == 2 && s_seen[5] == 3);
+  stop();
+}
+
+/* ---- A page written ahead of the 6507 ------------------------------------ */
+
+/* Two regions, each entered through a group of four addresses. When the 6507
+ * enters one, the other gets the next segment: here, its number in each byte. */
+#define REGION 0x400u
+#define SEGMENTS 9u
+static uint32_t s_entered[2 * SEGMENTS];
+static volatile unsigned s_segment, s_entries, s_no_more;
+
+static void fw_stream(void) {
+  serve();
+  const int sm[2] = {romemul_hotspotStart(0), romemul_hotspotStart(REGION)};
+  memset(s_rom, 0, REGION);
+  memset(s_rom + REGION, 1, REGION);
+  s_segment = 2;
+  s_no_more = romemul_hotspotGroupStart(0x800, 3) < 0 && /* another width */
+              romemul_hotspotGroupStart(0x800, 0) < 0 && romemul_hotspotGroupStart(0x800, 8) < 0 &&
+              romemul_hotspotStart(0x802) < 0 && romemul_hotspotStart(0x800) == 2 &&
+              romemul_hotspotStart(0xC00) == 3 && romemul_hotspotStart(0xE00) < 0;
+  for (;;) {
+    for (unsigned r = 0; r < 2; r++) {
+      if (pio_sm_is_rx_fifo_empty(pio2, (uint)sm[r])) continue;
+      s_entered[s_entries++] = pio_sm_get(pio2, (uint)sm[r]);
+      if (s_segment < SEGMENTS && s_segment % 2 != r) {
+        memset(s_rom + (1 - r) * REGION, (int)s_segment++, REGION);
+      }
+    }
+  }
+}
+
+static void check_stream(const char *options) {
+  s_entries = 0;
+  start(fw_stream, options);
+  CHECK(s_no_more);
+  for (unsigned seg = 0; seg < SEGMENTS; seg++) {
+    const uint16_t at = (uint16_t)(0x1000 + seg % 2 * REGION);
+    for (uint16_t i = seg % 4; i < REGION; i += 5) CHECK(console_read(at + i) == seg);
+    CHECK(s_entries == seg + 1 && s_entered[seg] == (at & 0xFFFu) + seg % 4);
+  }
+  /* A stay in the group is one entry, and with A12 low it is left. */
+  console_cycle(0x1402, 0, 0);
+  console_cycle(0x1403, 0, 0);
+  s_bus_cycle += 60;
+  console_cycle(0x1400, 0, 0);
+  CHECK(s_entries == SEGMENTS + 1 && s_entered[SEGMENTS] == 0x402);
+  console_cycle(0x0400, 0, 0);
+  CHECK(s_entries == SEGMENTS + 1);
+  console_cycle(0x1401, 0, 0);
+  CHECK(s_entries == SEGMENTS + 2 && s_entered[SEGMENTS + 1] == 0x401);
+  /* The next address is out of it, and with A12 low nothing is in it. */
+  console_cycle(0x1404, 0, 0);
+  console_cycle(0x0400, 0, 0);
+  CHECK(s_entries == SEGMENTS + 2);
+  console_cycle(0x1403, 0, 0);
+  CHECK(s_entries == SEGMENTS + 3 && s_entered[SEGMENTS + 2] == 0x403);
+  stop();
+}
+
+/* A FIFO has four; the fifth entry is lost. */
+static unsigned s_left;
+static void fw_full(void) {
+  serve();
+  const int sm = romemul_hotspotStart(REGION);
+  sleep_ms(1);
+  while (!pio_sm_is_rx_fifo_empty(pio2, (uint)sm)) {
+    s_entered[s_left++] = pio_sm_get(pio2, (uint)sm);
+  }
+}
+
+static void check_full(void) {
+  s_left = 0;
+  start(fw_full, "");
+  for (uint16_t i = 0; i < 6; i++) {
+    console_cycle((uint16_t)(0x1400 + i % 4), 0, 0);
+    console_cycle(0x1000, 0, 0);
+  }
+  console_until_us(2000);
+  CHECK(s_left == 4 && s_entered[0] == 0x400 && s_entered[3] == 0x403);
   stop();
 }
 
@@ -796,6 +880,9 @@ int main(int argc, char **argv) {
   check_follow("every_cycle=1");
   check_loop("", false);
   check_loop("every_cycle=1", true);
+  check_stream("");
+  check_stream("every_cycle=1");
+  check_full();
   check_wake_idle();
   check_clock();
   check_waits();

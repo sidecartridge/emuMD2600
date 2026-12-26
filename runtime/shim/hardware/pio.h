@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Host stand-in for hardware/pio.h: enough for a source that names a PIO's
  * registers to build. What they drive is not run here: the bus engine's
- * model (runtime/engine.c, banks.c) replaces the functions that use them. */
+ * model (runtime/engine.c, banks.c) replaces the functions that use them, and
+ * has the FIFO of a romemul_hotspotStart(), which a firmware reads itself. */
 #ifndef MDFW_SHIM_HARDWARE_PIO_H
 #define MDFW_SHIM_HARDWARE_PIO_H
 #include "pico.h"
@@ -19,6 +20,8 @@ extern pio_hw_t mdfw_pio_hw[3];
 #define pio1 (&mdfw_pio_hw[1])
 #define pio2 (&mdfw_pio_hw[2])
 #define PIO_FSTAT_RXEMPTY_LSB 8u
+bool pio_sm_is_rx_fifo_empty(PIO pio, uint sm);
+uint32_t pio_sm_get(PIO pio, uint sm);
 #ifdef __cplusplus
 }
 #endif
