@@ -89,6 +89,19 @@ def fail(msg):
 # mdfw.ini
 # ---------------------------------------------------------------------------
 
+# Every section and key of mdfw.ini that is read.
+INI_KEYS = {
+    "firmware": ("name", "version", "uuid", "output", "build_dir"),
+    "sources": ("files", "exclude"),
+    "compile": ("shims", "include", "defines", "cflags", "cxxflags", "ldflags", "board"),
+    "variables": ("report",),
+    "time": ("work", "page", "boot"),
+    "wifi": ("lwip", "apps", "arch"),
+    "bluetooth": (),
+    "run": ("tv", "sd", "options", "stella", "stella_args"),
+}
+
+
 class Project:
     """mdfw.ini, with every path made absolute."""
 
@@ -100,6 +113,13 @@ class Project:
         cp = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";",))
         cp.read(self.ini)
         self.cp = cp
+        for section in cp.sections():
+            if section not in INI_KEYS:
+                self.ignored("[%s]" % section, "section", INI_KEYS)
+                continue
+            for key in cp.options(section):
+                if key not in cp.defaults() and key not in INI_KEYS[section] and section != "time":  # which fails, below
+                    self.ignored("[%s] %s" % (section, key), "key", INI_KEYS[section])
         self.name = self.get("firmware", "name") or os.path.basename(self.dir)
         self.version = self.get("firmware", "version")
         self.uuid = self.get("firmware", "uuid") or self.read_text("uuid.txt")
@@ -142,11 +162,35 @@ class Project:
         if self.wifi and self.wifi_arch not in WIFI_ARCHES:
             fail("%s: [wifi] arch = poll or background" % os.path.basename(self.ini))
         self.lwip_dir = None  # where lwIP is, once build() knows
+        self.replaced = None  # --replace: a source, and the one compiled in its place
         # [bluetooth]: Bluepad32 on the same chip, with scripted controllers.
         self.bluetooth = cp.has_section("bluetooth")
         if self.bluetooth and not self.wifi:
             fail("%s: [bluetooth] needs a [wifi] section too: the Bluetooth controller is "
                  "the Wi-Fi chip's, brought up by cyw43_arch_init()" % os.path.basename(self.ini))
+
+    def ignored(self, what, kind, known):
+        sys.stderr.write("mdfw: warning: %s: %s is ignored: there is no such %s%s\n"
+                         % (os.path.basename(self.ini), what, kind,
+                            " (%s)" % ", ".join(known) if known else ""))
+
+    def replace(self, pair):
+        """--replace OLD=NEW: a build apart, which never touches the usual one."""
+        old, _, new = pair.partition("=")
+        src, by = self.path(old), os.path.abspath(new)
+        if not old or not new:
+            fail("--replace %s: say OLD.c=NEW.c" % pair)
+        if src not in self.sources:
+            fail("--replace: %s is not one of %s's sources" % (old, os.path.basename(self.ini)))
+        if by in self.sources or not os.path.isfile(by):
+            fail("--replace: %s is %s" % (new, "a source already" if by in self.sources else "missing"))
+        self.replaced = (src, by)
+        self.sources = [by if s == src else s for s in self.sources]
+        self.variables = {by if s == src else s: v for s, v in self.variables.items()}
+        what = hashlib.sha1(repr(self.replaced).encode()).hexdigest()[:12]
+        self.build_dir = os.path.join(self.build_dir, "replaced", what)
+        self.usual_output = self.output
+        self.output = os.path.join(self.build_dir, os.path.basename(self.output))
 
     def get(self, section, key):
         return self.cp.get(section, key, fallback="").strip()
@@ -433,6 +477,12 @@ def build(proj, verbose=False, jobs=None, clean=False):
     if force and os.path.exists(stamp):
         os.remove(stamp)  # until these flags have built everything
 
+    # A replacement finds the headers that were beside the original.
+    beside = {}
+    if proj.replaced:
+        old, new = proj.replaced
+        beside[instead.get(new, new)] = ["-iquote", os.path.dirname(old)]
+
     # A firmware's own bus loops give way to the runtime's model of them.
     firmware = set(instead.get(s, s) for s in proj.sources)
     modelled = ["-include", os.path.join(RUNTIME, "modelled.h")]
@@ -448,7 +498,7 @@ def build(proj, verbose=False, jobs=None, clean=False):
         os.makedirs(os.path.dirname(obj), exist_ok=True)
         cmd = (compiler(is_cxx(src)) + std_flags(proj, src) + flags
                + (net_cflags if src == net_c else [])
-               + (modelled if src in firmware else [])
+               + (modelled if src in firmware else []) + beside.get(src, [])
                + ["-MMD", "-MP", "-c", src, "-o", obj])
         r = subprocess.run(cmd, capture_output=True, text=True)
         return src, cmd, r
@@ -481,7 +531,13 @@ def build(proj, verbose=False, jobs=None, clean=False):
 
     objs = [object_for(proj, s) for s in srcs]
     newest = max(os.path.getmtime(o) for o in objs)
-    if not work and os.path.exists(proj.output) and os.path.getmtime(proj.output) >= newest:
+    # What was linked from here: another build may have written that file since.
+    linked = os.path.join(proj.build_dir, "linked")
+    def output_is():
+        s = os.stat(proj.output)
+        return "%s %d %d" % (os.path.realpath(proj.output), s.st_mtime_ns, s.st_size)
+    mine = os.path.exists(linked) and os.path.exists(proj.output) and open(linked).read() == output_is()
+    if not work and mine and os.path.getmtime(proj.output) >= newest:
         print("  %s is up to date" % os.path.relpath(proj.output))
         return proj.output
 
@@ -508,6 +564,8 @@ def build(proj, verbose=False, jobs=None, clean=False):
                 "Leave the sources that set up hardware out of mdfw.ini, and define\n"
                 "any other missing function in your glue file (or a shim .c).\n")
         fail("link failed")
+    with open(linked, "w") as f:
+        f.write(output_is())
     return proj.output
 
 
@@ -650,8 +708,14 @@ def project_from(args):
 
 def cmd_build(args):
     proj = project_from(args)
+    if args.replace is not None:
+        proj.replace(args.replace)
     if args.output:
         proj.output = os.path.abspath(args.output)
+        if args.replace and (os.path.realpath(proj.output) == os.path.realpath(proj.usual_output)
+                             or os.path.exists(proj.output) and os.path.exists(proj.usual_output)
+                             and os.path.samefile(proj.output, proj.usual_output)):
+            fail("--replace: -o is where the usual build goes: another name, please")
     out = build(proj, args.verbose, args.jobs, args.clean)
     abi, name, version = describe(out)
     print("%s: %s %s" % (os.path.relpath(out), name, version))
@@ -736,6 +800,12 @@ def cmd_run(args):
             os.remove(args.record)
         cmd += ["-record", os.path.abspath(args.record)]
     if args.script is not None:
+        if os.path.isfile(args.script):  # the files that it saves, as above
+            with open(args.script, errors="replace") as f:
+                saved = re.findall(r"^[ \t]*\S+[ \t]+(?:screenshot|report)[ \t]+([^#\n]+)", f.read(), re.M)
+            for path in (p.strip() for p in saved):
+                if os.path.isfile(path):
+                    os.remove(path)
         cmd += ["-script", os.path.abspath(args.script)]
     sd = os.path.abspath(args.sd) if args.sd else (
         proj.path(proj.get("run", "sd")) if proj and proj.get("run", "sd") else "")
@@ -752,6 +822,8 @@ def cmd_run(args):
         if re.search(r"[;\n]", booster):  # they end an option
             fail("--booster: a path with no semicolon in it, please")
         options.append("booster=" + booster)
+    if args.option and not rom.endswith(".mdfw"):
+        sys.stderr.write("mdfw: warning: -O is for a .mdfw, not for a ROM\n")
     if options:
         cmd += ["-md.option", "\n".join(options)]
     if args.md_verbose:
@@ -940,6 +1012,8 @@ def main():
     p = sub.add_parser("build", help="build the .mdfw described by mdfw.ini")
     p.add_argument("-f", "--file", help="the project file (default: ./mdfw.ini)")
     p.add_argument("-o", "--output", help="where to write the .mdfw")
+    p.add_argument("--replace", metavar="OLD.c=NEW.c",
+                   help="compile NEW.c in place of a source of mdfw.ini's, in a build apart")
     p.add_argument("-j", "--jobs", type=int, help="parallel compiles")
     p.add_argument("-v", "--verbose", action="store_true", help="show commands")
     p.add_argument("--clean", action="store_true", help="rebuild everything")

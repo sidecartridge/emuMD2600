@@ -130,6 +130,7 @@ WRONG = (  # rom, the line, what is said of it
     (INPUTS, "1.5 p0", "'1.5' is not a frame's number"),
     (INPUTS, "4294967296 p0", "is not a frame's number"),
     (INPUTS, "20", "'' is not p0, p1, console"),
+    (INPUTS, "20 screenshot  # none", "'screenshot' takes a file"),
     (INPUTS, "20 p2 up", "'p2' is not p0, p1, console"),
     (INPUTS, "20 p0 jump", "'jump' is not something to press"),
     (INPUTS, "20 p0 up up", "'up' is there twice"),
@@ -163,12 +164,56 @@ def check_wrong(tmp):
         assert r.returncode == 3 and "cannot read the script" in r.stdout, (path, r.stdout)
 
 
+def check_captures(tmp):
+    """A frame that the script saves is that of a run that ends there, with what
+    the same frame's lines change. So are two in a row."""
+    def at(n, kind):
+        return os.path.join(tmp, "at %d.%s" % (n, kind))
+    press = "20 board select\n24 board\n30 set s_colour 0x46\n"
+    lines = "".join("%d screenshot %s\n%d  report  %s  # both\n" % (n, at(n, "png"), n, at(n, "json"))
+                    for n in (20, 29, 30, 31, 59))
+    with open(at(20, "png"), "w") as f:
+        f.write("old")
+    script = "".join(sorted((press + lines).splitlines(True), key=lambda l: int(l.split()[0])))
+    whole, _, _ = run(tmp, "captures", script, rom=HELLO)
+    for n in (20, 29, 30, 31, 59):
+        j, shot, _ = run(tmp, "alone%d" % n, press, rom=HELLO, frames=n + 1)
+        with open(at(n, "json")) as f:
+            saved = json.load(f)
+        assert saved == j, (n, [k for k in j if j[k] != saved[k]])
+        assert png(at(n, "png")) == png(shot), n
+    assert saved == whole
+    with open(at(29, "json")) as a, open(at(30, "json")) as b:
+        a, b = json.load(a), json.load(b)
+    assert (a["frames"], b["frames"], b["variables"]["s_colour"]) == (30, 31, 0x46), b["variables"]
+
+
+def check_never_came(tmp):
+    """A frame that the run does not reach leaves no file, an old one neither."""
+    late, no = os.path.join(tmp, "old.json"), os.path.join(tmp, "none", "a.png")
+    with open(late, "w") as f:
+        f.write("old")
+    _, _, said = run(tmp, "late", "60 report %s\n" % late, status=4)
+    assert "before the end of frame 60, so there is no " + late in said, said
+    assert not os.path.exists(late)
+    j, _, _ = run(tmp, "no-folder", "10 screenshot %s\n" % no, status=4)
+    assert j["status"] == 4 and j["frames"] == 60, j
+    with open(late, "w") as f:
+        f.write("old")
+    _, _, said = run(tmp, "twice", "10 report %s  # one\n20 screenshot %s\n" % (no, no), status=3)
+    assert "twice.txt:2: '%s' is another frame's already" % no in said, said
+    run(tmp, "bad", "10 report %s\n20 nothing\n" % late, status=3)
+    assert not os.path.exists(late)
+
+
 CHECKS = [
     ("the joysticks and the switches, by frame", check_inputs),
     ("each direction", check_directions),
     ("the first frame and the last", check_first_frame),
     ("what is held for long", check_held),
     ("the board's buttons and a variable", check_board),
+    ("the frames that it saves", check_captures),
+    ("a frame that never comes", check_never_came),
     ("lines that cannot be read", check_wrong),
 ]
 

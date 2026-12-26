@@ -77,7 +77,55 @@ const char *mdfw_runtime_flash_boot_app(void) {
   return NULL;
 }
 
+/* mdfw_board->slot: could the board start from the app's slot, at the start of
+ * the flash? The .mdfw stands in for what is there, so a blank one is right
+ * until something is written. After that, the RP2350's own start looks for an
+ * image's mark in the first 4 KB, and without one waits in BOOTSEL. */
+enum { SLOT_UNTOUCHED, SLOT_IMAGE, SLOT_NONE };
+static void look_at_slot(bool written) {
+  static const uint8_t mark[4] = {0xD3, 0xDE, 0xFF, 0xFF};
+  bool blank = true, image = false;
+  for (size_t i = 0; i < FLASH_SECTOR_SIZE; i += sizeof(mark)) {
+    image |= memcmp(mdfw_flash + i, mark, sizeof(mark)) == 0;
+    blank &= memcmp(mdfw_flash + i, s_blank, sizeof(mark)) == 0;
+  }
+  mdfw_board->slot = blank && !written ? SLOT_UNTOUCHED : image ? SLOT_IMAGE : SLOT_NONE;
+}
+
+/* flash.cut=N: the Nth write from power-on is not done, as the power goes. */
+static uint32_t s_cut;
+static void read_cut(void) {
+  const char *text = mdfw_option("flash.cut");
+  if (!text) return;
+  char *end;
+  const unsigned long n = strtoul(text, &end, 10);
+  if (*text < '0' || *text > '9' || *end || !n || n > UINT32_MAX) {
+    mdfw_runtime_fault("flash.cut=%s: the number of a flash write, from 1", text);
+  }
+  s_cut = (uint32_t)n;
+}
+
+/* In a shutdown() at the end of the run, which nothing can leave. */
+void mdfw_runtime_flash_no_cut(void) { s_cut = 0; }
+
+/* One sector or page more, or the end. */
+static bool powered(void) {
+  if (mdfw_board->flash_writes + 1u == s_cut) return false;
+  mdfw_board->flash_writes++;
+  return true;
+}
+
+static void written(uint32_t offs, size_t erased, size_t programmed, const char *next) {
+  if (offs < FLASH_SECTOR_SIZE && erased + programmed) look_at_slot(true);
+  mdfw_time_flash(offs, erased, programmed);
+  if (!next) return;
+  mdfw_runtime_power_cut("at flash write %u, the %s at 0x%08x, which is not done%s", (unsigned)s_cut,
+                         next, (unsigned)(0x10000000u + offs + erased + programmed),
+                         mdfw_board->slot == SLOT_NONE ? "; the app's slot has no image to start from" : "");
+}
+
 void mdfw_runtime_flash_power_on(void) {
+  read_cut();
   if (s_flash_ready) return; /* flash keeps its contents across power-offs */
   memset(mdfw_flash, 0xFF, sizeof(mdfw_flash));
   const char *path = flash_file();
@@ -88,6 +136,10 @@ void mdfw_runtime_flash_power_on(void) {
       fclose(f);
       mdfw_debug("flash: %zu bytes from %s\n", n, path);
     }
+  }
+  look_at_slot(false);
+  if (mdfw_board->slot == SLOT_NONE) {
+    mdfw_log("warning: the app's slot of %s has no image: the board would wait in BOOTSEL", path);
   }
   make_settings();
   s_flash_ready = true;
@@ -120,8 +172,11 @@ void flash_range_erase(uint32_t flash_offs, size_t count) {
     panic("flash_range_erase(0x%x, 0x%zx): past the end of flash", flash_offs,
           count);
   }
-  memset(mdfw_flash + flash_offs, 0xFF, count);
-  mdfw_time_flash(flash_offs, count, 0);
+  size_t done = 0;
+  for (; done < count && powered(); done += FLASH_SECTOR_SIZE) {
+    memset(mdfw_flash + flash_offs + done, 0xFF, FLASH_SECTOR_SIZE);
+  }
+  written(flash_offs, done, 0, done < count ? "erase of the sector" : NULL);
 }
 
 void flash_range_program(uint32_t flash_offs, const uint8_t *data,
@@ -134,8 +189,11 @@ void flash_range_program(uint32_t flash_offs, const uint8_t *data,
     panic("flash_range_program(0x%x, 0x%zx): past the end of flash",
           flash_offs, count);
   }
-  for (size_t i = 0; i < count; i++) mdfw_flash[flash_offs + i] &= data[i];
-  mdfw_time_flash(flash_offs, 0, count);
+  size_t done = 0;
+  for (; done < count && powered(); done += FLASH_PAGE_SIZE) {
+    for (size_t i = done; i < done + FLASH_PAGE_SIZE; i++) mdfw_flash[flash_offs + i] &= data[i];
+  }
+  written(flash_offs, 0, done, done < count ? "page" : NULL);
 }
 
 void flash_get_unique_id(uint8_t *id_out) {

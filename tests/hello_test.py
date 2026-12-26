@@ -7,8 +7,10 @@ restart, and the build of it that must fail. Needs mdfw stella first.
   hello_test.py            the checks
   hello_test.py --store    store the pictures, to look at before committing
 """
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -132,6 +134,56 @@ def check_board_pins(tmp):
     assert "PICO_FLASH_SIZE" not in flags and "BOARD_TYPE" not in flags, flags
 
 
+def check_replace(tmp):
+    """The build with one source replaced, which includes the original from its
+    own place and sees the headers beside it. The usual build stays as it was."""
+    main = os.path.join(HELLO, "firmware", "main.c")
+    usual = os.path.join(HELLO, "build", "hello.mdfw")
+    with open(usual, "rb") as f:
+        before = f.read()
+    def build(source, out, status=0, name="firmware/main.c"):
+        r = subprocess.run([MDFW, "build", "-f", os.path.join(HELLO, "mdfw.ini"),
+                            "--replace", name + "=" + source, "-o", out],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert r.returncode == status, r.stdout
+        return r.stdout
+    def presses(path):
+        r = subprocess.run([MDFW, "run", "--headless", "--frames", "20", "--tv", "pal", "--report",
+                            out + ".json", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert r.returncode == 0, r.stdout
+        with open(out + ".json") as f:
+            return json.load(f)["variables"]["s_presses"]
+    out = os.path.join(tmp, "one.mdfw")
+    for frames, name in ((7, "seven.c"), (9, "nine.c"), (7, "seven.c")):
+        path = os.path.join(HELLO, "build", name)  # each path has a build folder
+        with open(path, "w") as f:
+            f.write('#include "romemul.h"\n#include "%s"\nstatic __attribute__((constructor)) void broken(void) '
+                    '{ s_presses = %d; }\n' % (os.path.relpath(main, os.path.dirname(path)), frames))
+        build(path, out)
+        assert presses(out) == frames, name
+    # What the usual build finds in its place is not taken for its own.
+    subprocess.run([MDFW, "build", "-f", os.path.join(HELLO, "mdfw.ini"), "-o", out], check=True,
+                   stdout=subprocess.DEVNULL)
+    assert presses(out) == 0, "still the replaced one"
+    assert "not one of mdfw.ini's sources" in build(path, out, 1, "firmware/other.c")
+    assert "is missing" in build(path + "x", out, 1) and "another name" in build(path, usual, 1)
+    with open(usual, "rb") as f:
+        assert f.read() == before, "the usual build changed"
+
+
+def check_ignored(tmp):
+    """What mdfw.ini says and nothing reads is named."""
+    mdfw, said = load_mdfw(), io.StringIO()
+    with open(os.path.join(tmp, "a.c"), "w"):
+        pass
+    with open(os.path.join(tmp, "x.ini"), "w") as f:
+        f.write("[DEFAULT]\nname = d\n[firmware]\nname = a\nnmae = b\n[sources]\nfiles = a.c\n[tiem]\nwork = 1\n[bluetooth]\nx = 1\n[wifi]\n")
+    with contextlib.redirect_stderr(said):
+        mdfw.Project(os.path.join(tmp, "x.ini"))
+    assert [l.split(": ")[3].split(" is ignored")[0] for l in said.getvalue().splitlines()] \
+        == ["[firmware] nmae", "[tiem]", "[bluetooth] x"], said.getvalue()
+
+
 CHECKS = [
     ("PAL", check_plain("pal", 312)),
     ("NTSC", check_plain("ntsc", 262)),
@@ -141,6 +193,8 @@ CHECKS = [
     ("the build that must fail", check_fails),
     ("a board's own pins", check_board_pins),
     ("which handover.h has the wait", check_handover_header),
+    ("a source replaced", check_replace),
+    ("what mdfw.ini has and nothing reads", check_ignored),
 ]
 
 
