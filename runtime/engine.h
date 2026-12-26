@@ -58,6 +58,7 @@ int mdfw_engine_claim(uint32_t count, uint32_t bits, uint32_t room);
 void mdfw_banks_cycle(uint16_t addr);
 void mdfw_banks_reset(void);
 bool mdfw_banks_working(void); /* core 1 is in a page work */
+void mdfw_banks_stopped(void); /* core 1 was reset */
 
 /* The command channel's capture (channel.c). On core 1: is there a byte to
  * take, and take it. */

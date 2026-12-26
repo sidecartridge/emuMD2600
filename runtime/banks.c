@@ -19,6 +19,7 @@
  *              The lines settling, and so a stay that is too short, are not
  *              here.
  */
+#include "durations.h"
 #include "engine.h"
 #include "hardware/clocks.h"
 #include "pico.h"
@@ -211,6 +212,7 @@ __attribute__((weak)) const uint8_t *banks_dpcDisplay(void) { return NULL; }
 static void put(uint32_t offset, uint8_t byte) {
   for (uint32_t b = 0; b < s_scheme->banks; b++) {
     ((RomemulEntry *)s_banks)[b * ROMEMUL_ROM_SIZE + offset] = (RomemulEntry)(DRIVEN | byte);
+    mdfw_time_landed(&s_banks[b * ROMEMUL_ROM_SIZE + offset]);
   }
   mdfw_engine_changed();
 }
@@ -310,6 +312,7 @@ void banks_setPageWork(BanksPageWork work) { s_work = work; }
 
 static bool s_working;
 bool mdfw_banks_working(void) { return s_working; }
+void mdfw_banks_stopped(void) { s_working = false; }
 
 /* Whether it was due. */
 static bool page_work(uint32_t bank) {
@@ -318,8 +321,9 @@ static bool page_work(uint32_t bank) {
   const uint64_t start = mdfw_cycle();
   s_working = true;
   work();
+  mdfw_time_page();
   s_working = false;
-  /* In clk_sys cycles, of the emulated time it waited: it takes no other. */
+  /* In clk_sys cycles, of the emulated time it waited, and its declared one. */
   const uint32_t took =
       (uint32_t)((mdfw_cycle() - start) * clock_get_hz(clk_sys) / mdfw_clock_hz());
   vcsromPageWork.lastCycles = took;
@@ -330,6 +334,7 @@ static bool page_work(uint32_t bank) {
 }
 #else
 bool mdfw_banks_working(void) { return false; }
+void mdfw_banks_stopped(void) {}
 static bool page_work(uint32_t bank) {
   (void)bank;
   return false;
@@ -416,6 +421,7 @@ bool banks_start(const void *banks, const BankScheme *scheme) {
   if (kind != HOTSPOTS) mdfw_log("banks_start: %s's loop does not hear the command channel", scheme->name);
 #endif
   s_banks = banks;
+  mdfw_time_serve(banks, (size_t)scheme->banks * ROMEMUL_ROM_SIZE);
   s_scheme = scheme;
   s_kind = kind;
   s_watchers = watchers;
@@ -468,4 +474,5 @@ __attribute__((weak)) uint32_t romemul_quarterRefreshWord(void) { return 0; }
 void mdfw_banks_reset(void) {}
 void mdfw_banks_cycle(uint16_t addr) { (void)addr; }
 bool mdfw_banks_working(void) { return false; }
+void mdfw_banks_stopped(void) {}
 #endif

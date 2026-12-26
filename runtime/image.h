@@ -19,7 +19,7 @@
 #include "runtime.h"
 
 /* Bumped on any change to this structure or to mdfw_board_t. */
-#define MDFW_IMAGE_VERSION 1
+#define MDFW_IMAGE_VERSION 2
 
 typedef struct {
   uint32_t version; /* first, always */

@@ -6,7 +6,8 @@
  * Booster, and a Booster (BOOSTER) that reboots, each some time after its start.
  * Each notes what it finds. Options: from=main, timer or core1, who does it; us=N,
  * when; watchdog=MS, a reboot that the app asks for before it jumps, at once or
- * with late=1 as it falls due; stay=1, a Booster that does not reboot.
+ * with late=1 as it falls due; stay=1, a Booster that does not reboot; before=US,
+ * an app that jumps then, and does not serve.
  */
 #include <string.h>
 
@@ -76,6 +77,13 @@ static void run(void) {
   gpio_init(LED);
   gpio_set_dir(LED, GPIO_OUT);
   gpio_put(LED, 1);
+#ifdef APP
+  const int before = mdfw_option_int("before", 0);
+  if (before) {
+    sleep_us((uint64_t)before);
+    leave();
+  }
+#endif
   memset(s_rom, (int)(s_found.scratch * 16u + 3u), sizeof(s_rom));
   romemul_start(s_rom);
 

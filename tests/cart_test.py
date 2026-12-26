@@ -18,7 +18,11 @@ BUILDS = {
     "banks": CHANNEL + ["VCSROM_MASK=1", "VCSROM_PAGEWORK=1"],
     "bytes": CHANNEL + ["VCSROM_PAGEWORK=1"],  # with no drive mask
     "alone": CHANNEL + ["VCSROM_PAGEWORK=1", "CART_ALONE"],
+    "timed": CHANNEL + ["VCSROM_MASK=1", "VCSROM_PAGEWORK=1"],
 }
+# The program sends its byte about 60 us after it goes to bank 0.
+TIME = "[time]\nwork = 100\npage = 40\n"
+
 INI = """[firmware]
 name = {name}
 version = v1.0.0
@@ -34,6 +38,7 @@ include =
     {here}/banks
 defines =
 {defines}
+{time}
 [variables]
 report =
 {report}"""
@@ -42,11 +47,12 @@ REPORT = ["s_sent", "s_gaps", "s_inputs", "s_works", "s_swcha", "s_fire", "s_swc
           "vcsromPageWork.late", "channel_count", "channel_short"]
 
 
-def build(name):
+def build(name, time=""):
     folder = os.path.join(OUT, name)
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "mdfw.ini"), "w") as f:
         f.write(INI.format(name=name, here=HERE,
+                           time=time or TIME * (name == "timed"),
                            defines="".join("    %s\n" % d for d in BUILDS[name]),
                            report="".join("    %s/cart/cart.c: %s\n" % (HERE, v) for v in REPORT)))
     subprocess.run([MDFW, "build", "-f", os.path.join(folder, "mdfw.ini")], check=True,
@@ -70,6 +76,7 @@ def run(tmp, app, *options, tv="pal", frames=120, variant="", script=None):
     assert set(j["lines"][2:]) == {262 if tv == "ntsc" else 312}, j["lines"][:9]
     ram, v = j["ram"], j["variables"]
     assert v["mdfw.contentions"] == 0, v
+    assert v["mdfw.declared_time"] == (app == "timed" and "time=0" not in options), v
     return (ram[0], ram[1], ram[2] | ram[3] << 8), v, path + ".png"
 
 
@@ -92,7 +99,7 @@ def check_right(app, tv="pal"):
 
 def check_wrong(app, option, sticky):
     def check(tmp):
-        rom, v, _ = run(tmp, app, option, variant="-" + option, frames=30)
+        rom, v, _ = run(tmp, app, option, variant="-" + option.replace("=", "-"), frames=30)
         assert rom[:2] == (0x5A, sticky), (rom, v)
     return check
 
@@ -132,6 +139,41 @@ def check_inputs(tv):
     return check
 
 
+def check_time(app, options, why):
+    """It passes in a board that takes no time, and with it ends for `why`."""
+    def check(tmp):
+        rom, v, _ = run(tmp, app, "time=0", *options, variant="-off", frames=30)
+        assert rom[:2] == (0xA5, 0), (rom, v)
+        try:
+            run(tmp, app, *options, variant="-on", frames=30)
+        except AssertionError as e:
+            assert str(e).startswith("status 12:") and why in str(e), e
+        else:
+            raise AssertionError("it passes")
+    return check
+
+
+def check_late(tmp):
+    """The program looks for the answer in the next frame, 19,950 us later."""
+    for us, right in ((1000, (0xA5, 0)), (20100, (0x5A, 2))):
+        rom, v, _ = run(tmp, "banks", "channel.late=%d" % us, variant="-%d" % us, frames=30)
+        assert rom[:2] == right, (us, rom, v)
+
+
+def check_ini(tmp):
+    """A project that mdfw makes has the time on, and a misspelt one is told."""
+    subprocess.run([MDFW, "init", "--name", "new", tmp], check=True, stdout=subprocess.DEVNULL)
+    ini = os.path.join(tmp, "mdfw.ini")
+    with open(ini) as f:
+        text = f.read()
+    assert "\n[time]\nwork = 330 " in text, text
+    for line in ("wrok = 1", "work = fast", "work = -1"):
+        with open(ini, "w") as f:
+            f.write(text.replace("work = 330 ", line))
+        r = subprocess.run([MDFW, "build", "-f", ini], text=True, capture_output=True)
+        assert r.returncode and "[time] " + line in r.stderr, r.stderr
+
+
 CHECKS = [
     ("banks, a channel and inputs, PAL", check_right("banks")),
     ("and NTSC", check_right("banks", "ntsc")),
@@ -140,7 +182,16 @@ CHECKS = [
     ("a wrong bank is found", check_wrong("banks", "wrong=1", 1)),
     ("and with no drive mask", check_wrong("bytes", "wrong=1", 1)),
     ("a byte with no answer is found", check_wrong("banks", "deaf=1", 2)),
+    ("a byte that the board never hears", check_wrong("banks", "channel.late=never", 2)),
+    ("a byte that it hears late", check_late),
+    ("a board that takes time, PAL", check_right("timed")),
+    ("and NTSC", check_right("timed", "ntsc")),
+    ("a byte sent during a page work", check_wrong("timed", "time.page=80", 2)),
+    ("two bytes read half written", check_time("timed", ("two=1", "time.work=20100"), "$FFE2 and $FFE1")),
+    ("a start too late for a cold console", check_time("timed", ("rest=15",), "a cold console")),
+    ("[time] in mdfw.ini", check_ini),
     ("the same every time", check_same("banks")),
+    ("the same with time", check_same("timed")),
     ("the same with no banks", check_same("alone")),
     ("the joysticks and switches, PAL", check_inputs("pal")),
     ("the joysticks and switches, NTSC", check_inputs("ntsc")),

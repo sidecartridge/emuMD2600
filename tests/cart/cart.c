@@ -11,6 +11,9 @@
  *
  * Options: wrong=1   bank 3 has another's number: the program must see it
  *          deaf=1    no byte is answered: the same
+ *          two=1     with each answer another byte that the program reads
+ *                    changes, and not what it does with it
+ *          rest=MS   it does not serve until then
  */
 #include <stdint.h>
 #include <string.h>
@@ -86,7 +89,11 @@ static void take(uint16_t at) {
   if (byte != (uint8_t)(last + 1)) s_gaps++;
   last = byte;
   if (mdfw_option_int("deaf", 0)) return;
-  for (uint32_t b = 0; b < BANKS; b++) s_banks[b][ANSWER_AT] = entry(byte ^ 0x5A);
+  const bool two = mdfw_option_int("two", 0);
+  for (uint32_t b = 0; b < BANKS; b++) {
+    s_banks[b][ANSWER_AT] = entry(byte ^ 0x5A);
+    if (two) s_banks[b][COUNT_AT] = entry(BANKS + (byte & 1u));
+  }
 }
 
 #ifndef CART_ALONE
@@ -99,6 +106,7 @@ int main(void) {
   stdio_init_all();
   const char *tv = mdfw_option("tv");
   fill(tv && strcmp(tv, "ntsc") == 0 ? rom_ntsc : rom_pal);
+  sleep_ms((uint32_t)mdfw_option_int("rest", 0));
   if (!romemul_start(s_banks[0])) panic("the ROM is not served");
 #ifdef CART_ALONE
   multicore_launch_core1(channel_loop);

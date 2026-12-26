@@ -10,7 +10,8 @@
  *
  *              A core has its turn until it waits for something, or until it
  *              goes round its loop finding nothing to do (an idle poll). It
- *              takes no time: the clock moves between turns only.
+ *              takes no time: the clock moves between turns only. With a
+ *              [time] section its next turn comes later (durations.h).
  */
 #ifndef MDFW_TURNS_H
 #define MDFW_TURNS_H
@@ -52,6 +53,10 @@ enum {
  * turn up, and returns true when the core has it again: ask again. The poll a
  * core wakes from does not count as made. */
 bool mdfw_idle(unsigned source);
+/* A poll that found something. With declared time the round begins again, so a
+ * core waits in the same place of its loop after a work, wherever it was before:
+ * what comes during the work is found in the same order. */
+void mdfw_found(void);
 /* The source has something: the cores that polled it have their turn. */
 void mdfw_wake(unsigned source);
 /* A variable that a loop may be looking at has changed: the cores that wait in
@@ -90,6 +95,8 @@ void mdfw_turns_power_on(uint32_t clock_hz, bool every_cycle, bool cold);
 void mdfw_core_start(int core, void (*entry)(void));
 /* Its thread ends where it waits. From a core too (core 0 resets core 1). */
 void mdfw_core_stop(int core);
+/* It does not go on for so many cycles more, whatever it waits for (durations.c). */
+void mdfw_core_busy(int core, uint64_t cycles);
 void mdfw_turns_set_cycle(uint64_t cycle);
 /* The timers that are due and the cores that can go on have their turn. */
 void mdfw_turns_run(void);

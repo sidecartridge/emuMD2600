@@ -257,6 +257,10 @@ These options are the runtime's:
 | `settings=0` | do not make Booster's settings |
 | `select=MS[+HOLD],...` | press SELECT at MS milliseconds from power-on, for HOLD (200); the same for `up=` and `down=`. `select=0+1000` holds it from power-on |
 | `contention=count` | count the writes to an address the board drives (`mdfw.contentions`), instead of ending the run at the first |
+| `time=0`, `time=1` | the board's work takes no time, or its declared time, whatever `mdfw.ini` says: see [Time](#time) |
+| `time.work=US`, `time.page=US`, `time.boot=US` | another duration than `mdfw.ini`'s, in the same units |
+| `time.slow=N` | the works, the page works and the flash take N times as long |
+| `channel.late=US` | the board hears each byte of the [command channel](#the-command-channel) that much later; `never`: not at all. With or without `[time]` |
 | `every_cycle=1` | wake a core that waits at every cycle, for a test: slow. The 6507 sees the same if the firmware's loops use the bus, a watcher, a FIFO, a lock, the command channel or `time_reached()` |
 
 Stella's saved states, time machine and format changes are off with a `.mdfw`:
@@ -268,9 +272,57 @@ a board that ends the run leaves you in Stella's debugger, with the reason.
 
 The firmware's cores and the 6507 take turns, so a run repeats exactly. A core
 runs until it waits: in a sleep, a FIFO, a lock, or a loop that finds nothing
-new in the bus, the clock or a watcher. **It takes no emulated time**, so a run
-says whether the firmware does the right thing, and never whether it does it in
+new in the bus, the clock or a watcher. **It takes no emulated time** by itself, so
+a run says whether the firmware does the right thing, and not whether it does it in
 time. `runtime/turns.h` has the rules.
+
+With a `[time]` section in `mdfw.ini`, which `mdfw init` writes, the board's work
+takes the time that you declare, in microseconds:
+
+```ini
+[time]
+work = 330   ; what a core does at once, if it writes in the served ROM
+page = 80    ; core 1's page work
+boot = 8000  ; from a reboot to main()
+```
+
+**Take them from your board**: the longest that your firmware's own counters have
+recorded there. They are declared, never measured here, and those above are only a
+start.
+
+- **A work** is all that a core does between two waits, if it changes a byte that
+  the 6507 is served. What else it does in that turn, as a drawing after a copy, is
+  part of it; a turn that changes none of those bytes takes no time. What a
+  timer's callback changes is a work of its own, beside core 0's.
+- **The 6507 reads the old bytes until the work ends**, and then all the new ones.
+  The core does nothing else meanwhile, and the other one goes on.
+- **A page read half written ends the run** with status 12: the 6507 read two
+  different bytes of one work before its end. One byte alone may be read, as it is
+  old or new: a token that the program waits for. So if the work ends when only one
+  byte of the page has been read, just the picture shows it.
+- **A page work** takes its time whether it writes or not. The hotspots read
+  meanwhile are served late (`vcsromPageWork.late`), and a byte of the command
+  channel is lost.
+- **The boot** is what comes before `main()`. A sleep or a flash write in `main()`
+  before it serves is added to it. With Booster too, it is the app's.
+- **A cold console** reads its first byte 14.7 ms after the `main()` of a board that
+  takes 8 ms to boot. One that does not serve by then ends the run with status 12.
+- **The flash** takes what was measured on the board: 56.2 ms to erase a sector,
+  238 ms a block of 64 KB, and 0.5 ms to write 256 bytes. The core that asks waits.
+- **What it does not say.** A pass means that the 6507's side is right if the
+  board keeps to those times. The bytes of a work do not come one by one, a switch
+  of bank is always in time, and what the cores tell each other, a file, the radio,
+  DPC+'s display data and the bytes for the [bus stuffing](#bus-stuffing) take no
+  time. A clock read at the start and at the end of a work gives 0. If two things
+  come during a work, `every_cycle=1` may take them in the other order, unless
+  each comes through a watcher or the FIFO between the cores.
+- `mdfw.declared_time` in the report is 1 if the app's time was on, 2 if Booster's
+  was, 3 if both.
+
+To look for what is too slow, run with `time.slow=1.5`, `2` and more. To see what your
+program does when the board is late or silent, use `channel.late`.
+
+The rest is the same with time and without it:
 
 - A loop that finds nothing looks again up to 64 cycles later. The bus, a
   watcher, a FIFO, a lock, a byte of the command channel or the time
@@ -577,8 +629,8 @@ firmware reads them with `pio_sm_is_rx_fifo_empty(pio2, sm)` and
 - **There are four state machines**, all with groups of one size, and none is given
   back. A bank-switching scheme uses one for each of its `groups`, 3F none, and DPC+
   two more. UA and 0840 do not go with a watcher of your own.
-- **The writing takes no emulated time**, so a part that the board would write too
-  late is in time here.
+- **The writing takes no emulated time** without a [`[time]`](#time) section, so a
+  part that the board would write too late is in time here.
 
 ### Bus stuffing
 
@@ -642,8 +694,8 @@ report =
 - **While core 1 is in a page work** it hears nothing. A stay that outlasts the
   work is taken when it ends.
 - **F0's loop** does not hear the channel, and the log says so.
-- **What a pass does not say.** The board's cores take time and its address lines
-  settle; here neither happens. So no stay is
+- **What a pass does not say.** The board's cores take time to hear a byte and its
+  address lines settle; here neither happens. So no stay is
   too short, and what the firmware measures of its own loops says nothing of the
   board's.
 

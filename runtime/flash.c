@@ -15,6 +15,7 @@
 
 #include "hardware/flash.h"
 
+#include "durations.h"
 #include "pico.h"
 #include "runtime.h"
 #include "turns.h"
@@ -120,6 +121,7 @@ void flash_range_erase(uint32_t flash_offs, size_t count) {
           count);
   }
   memset(mdfw_flash + flash_offs, 0xFF, count);
+  mdfw_time_flash(flash_offs, count, 0);
 }
 
 void flash_range_program(uint32_t flash_offs, const uint8_t *data,
@@ -133,6 +135,7 @@ void flash_range_program(uint32_t flash_offs, const uint8_t *data,
           flash_offs, count);
   }
   for (size_t i = 0; i < count; i++) mdfw_flash[flash_offs + i] &= data[i];
+  mdfw_time_flash(flash_offs, 0, count);
 }
 
 void flash_get_unique_id(uint8_t *id_out) {

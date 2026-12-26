@@ -109,12 +109,12 @@ build/banks_test build/banks_mask_test: runtime/*.c runtime/*.h runtime/shim/*.h
 build/banks_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1
 build/banks_mask_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1 -DVCSROM_MASK=1 -DVCSROM_STUFF=1
 
-build/channel_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
-		include/*.h tests/console.h tests/channel_test.c tests/banks/*
+build/channel_test build/durations_test: build/%: runtime/*.c runtime/*.h runtime/shim/*.h \
+		runtime/shim/*/*.h include/*.h tests/console.h tests/%.c tests/banks/*
 	@mkdir -p build
 	$(CC) $(TEST_CFLAGS) $(BANKS_FLAGS) -Itests/banks runtime/*.c tests/banks/channel.c \
-		tests/channel_test.c -lpthread -o $@
-build/channel_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1 -DVCSROM_MASK=1 -DVCSROM_CHANNEL=1
+		tests/$*.c -lpthread -o $@
+build/channel_test build/durations_test: BANKS_FLAGS := -DVCSROM_PAGEWORK=1 -DVCSROM_MASK=1 -DVCSROM_CHANNEL=1
 
 # As mdfw builds a firmware's sources: runtime/modelled.h first.
 build/handover_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.h \
@@ -137,8 +137,8 @@ build/bluepad32_test: runtime/*.c runtime/*.h runtime/shim/*.h runtime/shim/*/*.
 
 # These two wait 10 s for a core that never stops: beside the others.
 test: build/turns_test build/runtime_test build/main_test build/board_test \
-		build/banks_test build/banks_mask_test build/channel_test build/handover_test \
-		build/bluepad32_test \
+		build/banks_test build/banks_mask_test build/channel_test build/durations_test \
+		build/handover_test build/bluepad32_test \
 		test-reboot
 	rm -rf build/test-sd build/test-pads
 	build/turns_test stuck & a=$$!; build/turns_test printing & b=$$!; \
@@ -149,6 +149,7 @@ test: build/turns_test build/runtime_test build/main_test build/board_test \
 	build/banks_test
 	build/banks_mask_test
 	build/channel_test
+	build/durations_test
 	build/handover_test
 	build/bluepad32_test build/test-pads
 
@@ -165,7 +166,9 @@ test-reboot: build/reboot_test build/images_test
 	build/reboot_test tests/reboot/build/reboot.mdfw
 	$(MDFW) build -f tests/images/app.ini
 	$(MDFW) build -f tests/images/booster.ini
+	$(MDFW) build -f tests/images/timed.ini
 	build/images_test tests/images/build/app.mdfw tests/images/build/booster.mdfw
+	build/images_test tests/images/build/app.mdfw tests/images/build/timed.mdfw timed
 
 build/reboot_test build/images_test: build/%: tests/%.c include/emumd2600_plugin.h
 	@mkdir -p build
