@@ -15,7 +15,27 @@
 #include "hardware/flash.h"
 #include "hardware/watchdog.h"
 #include "mdfw.h"
+#include "pico/multicore.h"
+#include "pico/runtime_init.h"
 #include "pico/stdlib.h"
+
+/* Before main(), in the order of the priorities and not of the source, as the
+ * digits 1, 2, 3 and 4. 4 is each core's: core 1 has it alone. */
+static unsigned s_before[2];
+static void add(unsigned digit) {
+  s_before[get_core_num()] = s_before[get_core_num()] * 10 + digit;
+}
+static void third(void) { add(3); }
+static void first(void) { add(1); }
+static void second(void) { add(2); }
+static void each(void) { add(4); }
+PICO_RUNTIME_INIT_FUNC_PER_CORE(each, "00100");
+PICO_RUNTIME_INIT_FUNC_RUNTIME(third, "11001");
+PICO_RUNTIME_INIT_FUNC_HW(first, PICO_RUNTIME_INIT_EARLIEST);
+PICO_RUNTIME_INIT_FUNC_HW(second, "00099");
+static void core1(void) {
+  for (;;) sleep_ms(1000);
+}
 
 extern bool romemul_start(const uint8_t *rom);
 extern int romemul_watchStart(uint32_t addr);
@@ -66,6 +86,7 @@ static void app_main(void) {
     printf("six"); /* no end of line */
   }
   s_runs++;
+  multicore_launch_core1(core1);
   s_found.data = s_data;
   s_data = 99;
   s_found.scratch = ++watchdog_hw->scratch[0];

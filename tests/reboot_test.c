@@ -78,6 +78,7 @@ static void expect(unsigned scratch, unsigned flash, unsigned caused) {
   CHECK(variable("s_found.scratch") == scratch);
   CHECK(variable("s_found.flash") == flash);
   CHECK(variable("s_found.caused") == caused);
+  CHECK(variable("s_before[0]") == 1234 && variable("s_before[1]") == 4);
 }
 
 int main(int argc, char **argv) {

@@ -77,6 +77,7 @@ typedef struct {
   uint32_t left, count;
   uint8_t fifo[STUFF_DEPTH];
   uint8_t low; /* the lines that it holds */
+  bool used;   /* a byte, since mdfw_engine_stuffed() */
 } stuff_t;
 
 #define QUARTER (ROMEMUL_ROM_SIZE / MDFW_QUARTERS)
@@ -121,6 +122,12 @@ bool mdfw_engine_switched(void) {
   return switched;
 }
 
+bool mdfw_engine_stuffed(void) {
+  const bool used = s_stuff.used;
+  s_stuff.used = false;
+  return used;
+}
+
 bool mdfw_engine_live(void) { return s_rom[0] != NULL; }
 
 int mdfw_engine_claim(uint32_t count, uint32_t bits, uint32_t room) {
@@ -163,6 +170,7 @@ static void stuff_cycle(uint16_t addr) {
   s_stuff.armed = false;
   if ((addr & 0xC0) != 0x40 || !s_stuff.count) return;
   s_stuff.low = (uint8_t)~s_stuff.fifo[0];
+  s_stuff.used = true;
   s_stuff.count--;
   memmove(s_stuff.fifo, s_stuff.fifo + 1, s_stuff.count);
   stuff_fill();
@@ -300,12 +308,15 @@ void romemul_stuffStream(const uint8_t *bytes, uint32_t count) {
   stuff_fill();
 }
 
+/* A 0 is an answer and takes no time, but a loop may wait for the first byte. */
 uint32_t romemul_stuffLeft(void) {
   if (s_stuff.left) mdfw_idle(STUFF_POLL_LEFT);
+  else mdfw_spin_on(STUFF_POLL_LEFT);
   return s_stuff.left;
 }
 
 uint32_t romemul_stuffFifoLevel(void) {
   if (s_stuff.count) mdfw_idle(STUFF_POLL_LEVEL);
+  else mdfw_spin_on(STUFF_POLL_LEVEL);
   return s_stuff.count;
 }
