@@ -122,6 +122,62 @@ static FRESULT errno_result(void) {
 /* Files                                                                */
 /* ------------------------------------------------------------------ */
 
+/* The files open to write. A file's size is in the card only since its last
+ * f_sync() or f_close(), by any of its FILs. */
+typedef struct open_file {
+  struct open_file *next;
+  FILE *host;
+  dev_t device;
+  ino_t number;
+  off_t synced;
+} open_file_t;
+static open_file_t *s_open;
+
+static open_file_t **open_file(FILE *host) {
+  open_file_t **at = &s_open;
+  while (*at && (*at)->host != host) at = &(*at)->next;
+  return at;
+}
+
+static off_t size_of(FILE *host) {
+  struct stat st;
+  return fflush(host) == 0 && fstat(fileno(host), &st) == 0 ? st.st_size : 0;
+}
+
+static void synced(const open_file_t *file, off_t size) {
+  for (open_file_t *o = s_open; o; o = o->next) {
+    if (o->device == file->device && o->number == file->number) o->synced = size;
+  }
+}
+
+static void opened(FILE *host, bool emptied) {
+  open_file_t *o = malloc(sizeof(*o));
+  struct stat st;
+  if (!o || fstat(fileno(host), &st) != 0) panic("no memory for an open file");
+  *o = (open_file_t){NULL, host, st.st_dev, st.st_ino, st.st_size};
+  for (const open_file_t *other = s_open; other; other = other->next) {
+    if (other->device == o->device && other->number == o->number) o->synced = other->synced;
+  }
+  o->next = s_open;
+  s_open = o;
+  if (emptied) synced(o, 0);
+}
+
+/* The board forgets the files that it had open. */
+void mdfw_runtime_fatfs_forget(bool lose) {
+  for (open_file_t *o = s_open; o; o = o->next) {
+    if (size_of(o->host) > o->synced && lose && ftruncate(fileno(o->host), o->synced) != 0) {
+      mdfw_log("the card: cannot take back what was not synced");
+    }
+  }
+  while (s_open) {
+    open_file_t *o = s_open;
+    s_open = o->next;
+    fclose(o->host);
+    free(o);
+  }
+}
+
 FRESULT f_open(FIL *fp, const TCHAR *path, BYTE mode) {
   char host[2048];
   struct stat st;
@@ -148,6 +204,7 @@ FRESULT f_open(FIL *fp, const TCHAR *path, BYTE mode) {
   fp->obj.objsize = (FSIZE_t)ftell(f);
   fseek(f, 0, SEEK_SET);
   fp->host = f;
+  if (mode & FA_WRITE) opened(f, how[0] == 'w');
   fp->flag = mode;
   fp->obj.attr = 0;
   if ((mode & FA_OPEN_APPEND) == FA_OPEN_APPEND) {
@@ -159,6 +216,12 @@ FRESULT f_open(FIL *fp, const TCHAR *path, BYTE mode) {
 
 FRESULT f_close(FIL *fp) {
   if (!fp || !fp->host) return FR_INVALID_OBJECT;
+  open_file_t **at = open_file((FILE *)fp->host), *o = *at;
+  if (o) {
+    synced(o, size_of(o->host));
+    *at = o->next;
+    free(o);
+  }
   fclose((FILE *)fp->host);
   fp->host = NULL;
   return FR_OK;
@@ -213,7 +276,10 @@ FRESULT f_truncate(FIL *fp) {
 
 FRESULT f_sync(FIL *fp) {
   if (!fp || !fp->host) return FR_INVALID_OBJECT;
-  return fflush((FILE *)fp->host) ? FR_DISK_ERR : FR_OK;
+  if (fflush((FILE *)fp->host)) return FR_DISK_ERR;
+  const open_file_t *o = *open_file((FILE *)fp->host);
+  if (o) synced(o, size_of(o->host));
+  return FR_OK;
 }
 
 int f_putc(TCHAR c, FIL *fp) {

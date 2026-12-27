@@ -128,9 +128,12 @@ void mdfw_runtime_flash_power_on(void) {
   read_cut();
   if (s_flash_ready) return; /* flash keeps its contents across power-offs */
   memset(mdfw_flash, 0xFF, sizeof(mdfw_flash));
+  const bool save = mdfw_option_int("flash_save", 0); /* before the path, which it would write over */
   const char *path = flash_file();
+  if (save && !(path && *path)) mdfw_log("warning: flash_save has no flash=FILE to save");
   if (path && *path) {
     FILE *f = fopen(path, "rb");
+    if (!f && !save) mdfw_log("warning: cannot read %s: the flash is blank", path);
     if (f) {
       const size_t n = fread(mdfw_flash, 1, sizeof(mdfw_flash), f);
       fclose(f);

@@ -16,6 +16,7 @@
 #include "ff.h"
 #include "hardware/flash.h"
 #include "pico/stdlib.h"
+#include "runtime.h"
 
 static bool s_done;
 
@@ -62,6 +63,26 @@ static void app_main(void) {
   CHECK(strcmp(buf, "hello world") == 0 && f_eof(&f));
   f_close(&f);
   CHECK(f_open(&f, "/rott/none.txt", FA_READ) == FR_NO_FILE);
+  /* With the power cut, a file is as long as when it was last synced. */
+  FIL g;
+  CHECK(f_open(&f, "/cut.txt", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+  CHECK(f_open(&g, "/new.txt", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+  f_puts("kept", &f);
+  CHECK(f_sync(&f) == FR_OK);
+  f_puts(", lost", &f);
+  f_puts("lost", &g);
+  /* Two FILs of one file: what either syncs or closes is there. */
+  FIL one, two;
+  CHECK(f_open(&one, "/two.txt", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+  CHECK(f_open(&two, "/two.txt", FA_WRITE) == FR_OK);
+  f_puts("closed", &two);
+  CHECK(f_close(&two) == FR_OK);
+  mdfw_runtime_fatfs_forget(true);
+  FILINFO cut;
+  CHECK(f_stat("/two.txt", &cut) == FR_OK && cut.fsize == 6 && f_unlink("/two.txt") == FR_OK);
+  CHECK(f_stat("/cut.txt", &cut) == FR_OK && cut.fsize == 4);
+  CHECK(f_stat("/new.txt", &cut) == FR_OK && cut.fsize == 0);
+  CHECK(f_unlink("/cut.txt") == FR_OK && f_unlink("/new.txt") == FR_OK);
   CHECK(f_open(&f, "/nowhere/x.txt", FA_READ) == FR_NO_PATH);
   DIR d;
   FILINFO fi;

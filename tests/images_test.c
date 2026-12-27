@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "emumd2600_plugin.h"
 
@@ -57,14 +58,14 @@ static uint64_t value(const char *name) {
   return n;
 }
 
-static const char *s_booster;
+static const char *s_booster, *s_card;
 static void power_on(const char *options) {
   static char all[1024];
   static emumd2600_host_t host;
   snprintf(s_what, sizeof(s_what), "%s", options);
   for (char *p = s_what; *p; p++) if (*p == '\n') *p = ' ';
   snprintf(all, sizeof(all), "booster=%s\ncontention=count\n%s", s_booster, options);
-  host = (emumd2600_host_t){.abi = EMUMD2600_PLUGIN_ABI, .options = all, .clock_hz = 1182298,
+  host = (emumd2600_host_t){.abi = EMUMD2600_PLUGIN_ABI, .sd_dir = s_card, .options = all, .clock_hz = 1182298,
                             .seed = 1, .log = host_log, .end_run = host_end_run};
   s_served = 0;
   s_contentions = 0;
@@ -169,6 +170,45 @@ static void check_power(void) {
   s_plugin->power_off();
 }
 
+/* What the app's shutdown() writes, as it jumps, is its third write: with the
+ * power cut there Booster never starts. */
+static void check_cut(void) {
+  power_on("us=2000\nhook=1\nflash.cut=3");
+  for (int n = 0; n < 60000; n++) bus(1, 0x80, 0);
+  CHECK(s_ends == 1 && strstr(s_why, "at flash write 3, "));
+  CHECK(value("mdfw.flash_writes") == 2 && value("mdfw.changes") == 0);
+  s_plugin->power_off();
+  /* A panic there ends the run, once. */
+  power_on("us=2000\nhook=2");
+  for (int n = 0; n < 60000; n++) bus(1, 0x80, 0);
+  CHECK(s_ends == 1 && strstr(s_why, "in shutdown()") && value("mdfw.changes") == 0);
+  s_plugin->power_off();
+}
+
+/* What a jump, a reboot or a cut finds not synced is not on the card, whoever
+ * wrote it; the end of the run closes the files. Two writes of the flash a start:
+ * the app, Booster, the app again, and Booster is cut. */
+static void check_card(void) {
+  char folder[] = "/tmp/images-XXXXXX", path[40], text[100];
+  s_card = mkdtemp(folder);
+  snprintf(path, sizeof(path), "%s/log.txt", folder);
+  for (int cut = 0; cut < 2; cut++) {
+    remove(path);
+    fclose(fopen(path, "w"));
+    power_on(cut ? "us=2000\nflash.cut=8" : "us=2000\nstay=1");
+    for (int n = 0; n < 60000; n++) bus(1, 0x80, 0);
+    CHECK(s_ends == cut);
+    s_plugin->power_off();
+    FILE *f = fopen(path, "r");
+    text[fread(text, 1, sizeof(text) - 1, f)] = 0;
+    fclose(f);
+    CHECK(strcmp(text, cut ? "synced synced synced " : "synced synced lost ") == 0);
+  }
+  remove(path);
+  rmdir(folder);
+  s_card = NULL;
+}
+
 /* The app's watchdog goes on counting in Booster, which would stay. */
 static void check_watchdog(void) {
   power_on("us=1000\nwatchdog=5\nstay=1");
@@ -252,6 +292,8 @@ int main(int argc, char **argv) {
     }
     check_one_call();
     check_power();
+    check_cut();
+    check_card();
     check_watchdog();
     dlclose(lib);
   }
