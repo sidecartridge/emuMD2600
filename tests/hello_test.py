@@ -161,6 +161,12 @@ def check_replace(tmp):
                     '{ s_presses = %d; }\n' % (os.path.relpath(main, os.path.dirname(path)), frames))
         build(path, out)
         assert presses(out) == frames, name
+    # Another file takes the name, and is older than what was built from it.
+    os.replace(os.path.join(HELLO, "build", "nine.c"), path)
+    os.utime(path, (1, 1))
+    build(path, out)
+    assert presses(out) == 9, "the file that had the name before"
+    assert "is up to date" in build(path, out)
     # What the usual build finds in its place is not taken for its own.
     subprocess.run([MDFW, "build", "-f", os.path.join(HELLO, "mdfw.ini"), "-o", out], check=True,
                    stdout=subprocess.DEVNULL)
@@ -169,6 +175,24 @@ def check_replace(tmp):
     assert "is missing" in build(path + "x", out, 1) and "another name" in build(path, usual, 1)
     with open(usual, "rb") as f:
         assert f.read() == before, "the usual build changed"
+
+
+def check_links(tmp):
+    """Another list of sources, or other flags for the linker, links again."""
+    for name, text in (("a.c", '#include "mdfw.h"\nconst mdfw_app_t mdfw_app = {.name = "links"};\n'),
+                       ("b.c", "int b;\n")):
+        with open(os.path.join(tmp, name), "w") as f:
+            f.write(text)
+    def build(sources, ldflags=""):
+        with open(os.path.join(tmp, "mdfw.ini"), "w") as f:
+            f.write("[firmware]\nname = links\n[sources]\nfiles = %s\n[compile]\nldflags = %s\n"
+                    % (sources, ldflags))
+        r = subprocess.run([MDFW, "build", "-f", os.path.join(tmp, "mdfw.ini")],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert ("LINK" in r.stdout) != ("up to date" in r.stdout), r.stdout
+        return "LINK" in r.stdout, r.returncode
+    said = [build("a.c"), build("a.c"), build("a.c\n  b.c"), build("a.c"), build("a.c", "-lnosuchlib")]
+    assert said == [(True, 0), (False, 0), (True, 0), (True, 0), (True, 1)], said
 
 
 def check_ignored(tmp):
@@ -194,6 +218,7 @@ CHECKS = [
     ("a board's own pins", check_board_pins),
     ("which handover.h has the wait", check_handover_header),
     ("a source replaced", check_replace),
+    ("what makes it link again", check_links),
     ("what mdfw.ini has and nothing reads", check_ignored),
 ]
 

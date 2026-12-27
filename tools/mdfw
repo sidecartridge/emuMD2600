@@ -477,11 +477,19 @@ def build(proj, verbose=False, jobs=None, clean=False):
     if force and os.path.exists(stamp):
         os.remove(stamp)  # until these flags have built everything
 
-    # A replacement finds the headers that were beside the original.
-    beside = {}
+    # A replacement finds the headers that were beside the original. Another
+    # file may have taken its name since, and be older than its object.
+    beside, other = {}, None
     if proj.replaced:
         old, new = proj.replaced
         beside[instead.get(new, new)] = ["-iquote", os.path.dirname(old)]
+        with open(new, "rb") as f:
+            which = hashlib.sha1(f.read()).hexdigest()
+        replacement = os.path.join(proj.build_dir, "replacement")
+        if not os.path.exists(replacement) or open(replacement).read() != which:
+            other = instead.get(new, new)
+            if os.path.exists(replacement):
+                os.remove(replacement)  # until it is compiled
 
     # A firmware's own bus loops give way to the runtime's model of them.
     firmware = set(instead.get(s, s) for s in proj.sources)
@@ -490,7 +498,7 @@ def build(proj, verbose=False, jobs=None, clean=False):
     work = []
     for src in srcs:
         obj = object_for(proj, src)
-        if force or out_of_date(obj, src):
+        if force or src == other or out_of_date(obj, src):
             work.append((src, obj))
 
     def cc(item):
@@ -528,20 +536,12 @@ def build(proj, verbose=False, jobs=None, clean=False):
         fail("compile failed")
     with open(stamp, "w") as f:
         f.write(digest)
+    if other:
+        with open(replacement, "w") as f:
+            f.write(which)
 
     objs = [object_for(proj, s) for s in srcs]
     newest = max(os.path.getmtime(o) for o in objs)
-    # What was linked from here: another build may have written that file since.
-    linked = os.path.join(proj.build_dir, "linked")
-    def output_is():
-        s = os.stat(proj.output)
-        return "%s %d %d" % (os.path.realpath(proj.output), s.st_mtime_ns, s.st_size)
-    mine = os.path.exists(linked) and os.path.exists(proj.output) and open(linked).read() == output_is()
-    if not work and mine and os.path.getmtime(proj.output) >= newest:
-        print("  %s is up to date" % os.path.relpath(proj.output))
-        return proj.output
-
-    os.makedirs(os.path.dirname(proj.output), exist_ok=True)
     # The C++ driver links in its runtime library when there is C++.
     link = (compiler(any(is_cxx(s) for s in srcs))
             + ["-shared", "-o", proj.output] + objs + proj.ldflags + net_libs
@@ -549,6 +549,20 @@ def build(proj, verbose=False, jobs=None, clean=False):
     if platform.system() == "Linux":
         # Keep the firmware's symbols to itself, and report missing ones now.
         link += ["-Wl,-Bsymbolic", "-Wl,-z,defs"]
+
+    # What was linked from here, and how: another build may have written that
+    # file since, and mdfw.ini may list other sources.
+    linked = os.path.join(proj.build_dir, "linked")
+    def output_is():
+        s = os.stat(proj.output)
+        how = hashlib.sha1(repr(link).encode()).hexdigest()
+        return "%s %d %d %s" % (os.path.realpath(proj.output), s.st_mtime_ns, s.st_size, how)
+    mine = os.path.exists(linked) and os.path.exists(proj.output) and open(linked).read() == output_is()
+    if not work and mine and os.path.getmtime(proj.output) >= newest:
+        print("  %s is up to date" % os.path.relpath(proj.output))
+        return proj.output
+
+    os.makedirs(os.path.dirname(proj.output), exist_ok=True)
     print("  LINK %s" % os.path.relpath(proj.output))
     if verbose:
         print("       " + " ".join(shlex.quote(c) for c in link))
@@ -753,6 +767,14 @@ def warn_if_stale(stella):
                              "emuMD2600; rebuild it with: mdfw stella\n")
 
 
+def script_saves(script):
+    """The files that a script's lines save, read as RunScript.cxx does."""
+    with open(script, errors="replace") as f:
+        lines = [line.split("#", 1)[0] for line in f.read().split("\n")]
+    saves = (re.match(r"[ \t]*\S+[ \t]+(?:screenshot|report)[ \t]+(.+)", line) for line in lines)
+    return [m.group(1).strip(" \t\r") for m in saves if m]
+
+
 def cmd_run(args):
     if args.rom:
         proj = (Project(args.file or "mdfw.ini") if args.file or os.path.exists("mdfw.ini")
@@ -769,6 +791,13 @@ def cmd_run(args):
         fail("--frames, --screenshot, --report, --script and --trace need --headless")
     if args.trace_at is not None and not args.trace:
         fail("--trace-at says what --trace FILE has")
+
+    # Before anything is removed: what each file that the script saves is, too.
+    saves = script_saves(args.script) if args.script and os.path.isfile(args.script) else []
+    real = {os.path.realpath(args.script or ""): "the script", os.path.realpath(rom): "the ROM"}
+    for path in saves:
+        if real.setdefault(os.path.realpath(path), path) != path:
+            fail("%s: '%s' is %s" % (args.script, path, real[os.path.realpath(path)]))
 
     stella = stella_path(args, proj)
     warn_if_stale(stella)
@@ -800,12 +829,9 @@ def cmd_run(args):
             os.remove(args.record)
         cmd += ["-record", os.path.abspath(args.record)]
     if args.script is not None:
-        if os.path.isfile(args.script):  # the files that it saves, as above
-            with open(args.script, errors="replace") as f:
-                saved = re.findall(r"^[ \t]*\S+[ \t]+(?:screenshot|report)[ \t]+([^#\n]+)", f.read(), re.M)
-            for path in (p.strip() for p in saved):
-                if os.path.isfile(path):
-                    os.remove(path)
+        for path in saves:  # as above
+            if os.path.isfile(path):
+                os.remove(path)
         cmd += ["-script", os.path.abspath(args.script)]
     sd = os.path.abspath(args.sd) if args.sd else (
         proj.path(proj.get("run", "sd")) if proj and proj.get("run", "sd") else "")

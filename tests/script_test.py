@@ -6,6 +6,7 @@ each frame, the board's buttons and the variables of the example's firmware,
 and a message for each line that cannot be read. Needs mdfw stella first."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -206,6 +207,26 @@ def check_never_came(tmp):
     assert not os.path.exists(late)
 
 
+def check_kept(tmp):
+    """Only what the run saves is removed before it: not what a comment names,
+    nor the script, nor the ROM."""
+    kept, rom, path = (os.path.join(tmp, n) for n in ("kept.json", "rom.bin", "saves.txt"))
+    shutil.copy(INPUTS, rom)
+    with open(kept, "w") as f:
+        f.write("mine")
+    run(tmp, "comments", "# report %s\n#10 screenshot %s\n 5 p0 # report %s\n" % (kept, kept, kept))
+    other = os.path.join(tmp, "..", os.path.basename(tmp), "kept.json")
+    for name, why in ((path, "the script"), (rom, "the ROM"), (other, kept)):
+        with open(path, "w") as f:
+            f.write("5 report %s\n10 report %s\n" % (kept, name))
+        r = subprocess.run([MDFW, "run", *STELLA, "--headless", "--tv", "pal", "--frames", "20",
+                            "--script", path, rom], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert r.returncode == 1 and "'%s' is %s" % (name, why) in r.stdout, r.stdout
+        assert os.path.exists(path) and os.path.exists(rom)
+    with open(kept) as f:
+        assert f.read() == "mine"
+
+
 CHECKS = [
     ("the joysticks and the switches, by frame", check_inputs),
     ("each direction", check_directions),
@@ -214,6 +235,7 @@ CHECKS = [
     ("the board's buttons and a variable", check_board),
     ("the frames that it saves", check_captures),
     ("a frame that never comes", check_never_came),
+    ("the files that are not its own", check_kept),
     ("lines that cannot be read", check_wrong),
 ]
 
