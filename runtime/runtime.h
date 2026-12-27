@@ -109,7 +109,8 @@ void mdfw_runtime_flash_given(void);
 void mdfw_runtime_flash_booster(void);
 const char *mdfw_runtime_flash_boot_app(void);
 void mdfw_runtime_fatfs_reset(void);
-void mdfw_runtime_fatfs_power_cut(void);
+/* Closes them. `lose`: what was not synced is not in the card. */
+void mdfw_runtime_fatfs_forget(bool lose);
 void mdfw_runtime_multicore_stop(void);
 
 /* Wi-Fi (runtime/wifi, in a firmware built with it; no-ops otherwise):

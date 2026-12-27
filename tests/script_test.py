@@ -216,7 +216,10 @@ def check_kept(tmp):
         f.write("mine")
     run(tmp, "comments", "# report %s\n#10 screenshot %s\n 5 p0 # report %s\n" % (kept, kept, kept))
     other = os.path.join(tmp, "..", os.path.basename(tmp), "kept.json")
-    for name, why in ((path, "the script"), (rom, "the ROM"), (other, kept)):
+    cases = [(path, "the script"), (rom, "the ROM"), (other, kept)]
+    if os.path.exists(os.path.join(tmp, "ROM.BIN")):  # a disk that ignores case
+        cases.append((os.path.join(tmp, "ROM.BIN"), "the ROM"))
+    for name, why in cases:
         with open(path, "w") as f:
             f.write("5 report %s\n10 report %s\n" % (kept, name))
         r = subprocess.run([MDFW, "run", *STELLA, "--headless", "--tv", "pal", "--frames", "20",

@@ -160,6 +160,21 @@ static table_t *table_of(const RomemulEntry *at) {
   return NULL;
 }
 
+/* The new table has some of its entries, the first ones or the last: the rest may
+ * be served still. */
+static void keep_rest(table_t *t, size_t gone, bool first) {
+  t->count -= gone;
+  if (!t->count) {
+    forget(t);
+  } else if (first) {
+    t->at += gone;
+    memmove(t->seen, t->seen + gone, t->count * sizeof(*t->seen));
+    memmove(t->shown, t->shown + gone, t->count * sizeof(*t->shown));
+    memmove(t->flying, t->flying + gone, t->count);
+    memmove(t->landed, t->landed + gone, t->count * sizeof(*t->landed));
+  }
+}
+
 static void land_now(table_t *t, size_t i) {
   t->seen[i] = t->shown[i] = t->at[i];
   t->flying[i] = 0;
@@ -186,10 +201,10 @@ void mdfw_time_serve(const void *entries, size_t count, bool dark) {
   /* What was served before goes on as it was, with what is in flight there. */
   for (int n = 0; n < TABLES; n++) {
     table_t *t = &s_table[n];
-    bool common = false;
+    size_t common = 0;
     for (size_t i = 0; i < t->count; i++) {
       if (&t->at[i] < at || &t->at[i] >= at + count) continue;
-      common = true;
+      common++;
       if (dark && t->seen[i] != t->at[i]) land_now(t, i);
       const size_t to = (size_t)(&t->at[i] - at);
       new.seen[to] = t->seen[i];
@@ -197,7 +212,7 @@ void mdfw_time_serve(const void *entries, size_t count, bool dark) {
       new.flying[to] = t->flying[i];
       new.landed[to] = t->landed[i];
     }
-    if (common) forget(t);
+    if (common) keep_rest(t, common, t->at >= at);
   }
   unsigned free_one = 0;
   while (free_one < TABLES && s_table[free_one].at) free_one++;

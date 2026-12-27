@@ -30,6 +30,7 @@
 static const emumd2600_host_t *s_host;
 static bool s_on, s_ended, s_reboot_pending;
 static uint64_t s_boot_at MDFW_KEEP;      /* pending: the cycle the board is back */
+static bool s_shut;                       /* its shutdown() has run, for that */
 static bool s_change;                     /* the other image is to run now */
 static bool s_count_contentions; /* and do not end the run */
 static bool s_started; /* init is over, and it returned s_init_rc */
@@ -153,7 +154,6 @@ void mdfw_runtime_power_cut(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
   s_power_gone = true;
-  mdfw_runtime_fatfs_power_cut();
   fault_v(EMUMD2600_END_POWER_CUT, "the power was cut ", fmt, ap);
   va_end(ap);
   leave();
@@ -294,7 +294,7 @@ static void boot(const emumd2600_host_t *host, start_t start) {
   while (n > 1 && s_sd_root[n - 1] == '/') s_sd_root[--n] = 0;
 
   /* What a test built as one program still holds from its last run. */
-  s_power_gone = s_ended = s_reboot_pending = s_change = s_started = false;
+  s_power_gone = s_ended = s_reboot_pending = s_change = s_started = s_shut = false;
   if (cold) mdfw_board->reboot_at = MDFW_NEVER; /* a watchdog counts on in the other image */
   s_init_rc = 0;
   const char *contention = mdfw_option("contention");
@@ -317,7 +317,7 @@ static void boot(const emumd2600_host_t *host, start_t start) {
 static void shut_down(void) {
   if (!s_on) return;
   if (!s_can_leave) mdfw_runtime_flash_no_cut();
-  if (mdfw_app.shutdown && !s_power_gone && !s_change) mdfw_app.shutdown();
+  if (mdfw_app.shutdown && !s_power_gone && !s_shut) mdfw_app.shutdown();
   log_end();
   s_on = false;
   mdfw_core_stop(0);
@@ -325,6 +325,8 @@ static void shut_down(void) {
   mdfw_runtime_bt_power_off();
   mdfw_runtime_wifi_power_off();
   mdfw_runtime_timers_reset();
+  /* At the end of the run the files are closed, so that a test finds them whole. */
+  mdfw_runtime_fatfs_forget(s_power_gone || s_change || s_reboot_pending);
   mdfw_runtime_fatfs_reset();
   mdfw_runtime_flash_power_off();
   mdfw_time_reset();
@@ -386,6 +388,7 @@ static void reboot_if_asked(void) {
  * run may end in it, and then the other image never starts. */
 static bool gives_way(void) {
   if (!s_change) return false;
+  s_shut = true;
   s_can_leave = true;
   if (mdfw_app.shutdown && _setjmp(s_leave) == 0) mdfw_app.shutdown();
   s_can_leave = false;

@@ -7,10 +7,12 @@
  * Each notes what it finds. Options: from=main, timer or core1, who does it; us=N,
  * when; watchdog=MS, a reboot that the app asks for before it jumps, at once or
  * with late=1 as it falls due; stay=1, a Booster that does not reboot; before=US,
- * an app that jumps then, and does not serve; hook=1, a flash write at its end.
+ * an app that jumps then, and does not serve; hook=1, a flash write at its end, or 2, a panic.
+ * Each start leaves a word in log.txt that is synced, and one that is not.
  */
 #include <string.h>
 
+#include "ff.h"
 #include "hardware/flash.h"
 #include "hardware/gpio.h"
 #include "hardware/watchdog.h"
@@ -75,6 +77,12 @@ static void run(void) {
   s_found.flash = ++page[0]; /* from 0xFF: 0 at the first */
   flash_range_erase(FLASH_AT, FLASH_SECTOR_SIZE);
   flash_range_program(FLASH_AT, page, sizeof(page));
+  static FIL log;
+  if (f_open(&log, "/log.txt", FA_WRITE | FA_OPEN_APPEND) == FR_OK) {
+    f_puts("synced ", &log);
+    f_sync(&log);
+    f_puts("lost ", &log);
+  }
   gpio_init(LED);
   gpio_set_dir(LED, GPIO_OUT);
   gpio_put(LED, 1);
@@ -102,7 +110,9 @@ static void run(void) {
 }
 
 static void hook(void) {
-  if (mdfw_option_int("hook", 0)) flash_range_erase(HOOK_AT, FLASH_SECTOR_SIZE);
+  const int what = mdfw_option_int("hook", 0);
+  if (what == 1) flash_range_erase(HOOK_AT, FLASH_SECTOR_SIZE);
+  if (what == 2) panic("in shutdown()");
 }
 
 const mdfw_app_t mdfw_app = {.name = MDFW_NAME, .version = "v0", .main = run, .shutdown = hook};

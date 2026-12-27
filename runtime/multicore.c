@@ -10,6 +10,7 @@
  *              plain variables enough here.
  */
 
+#include "durations.h"
 #include "engine.h"
 #include "hardware/sync.h"
 #include "pico.h"
@@ -22,7 +23,10 @@
 /* 0 on the emulator's thread too: the timer's interrupt is core 0's. */
 uint get_core_num(void) { return mdfw_turn_self() == 1 ? 1u : 0u; }
 
-static uint64_t deadline(uint64_t us) { return mdfw_cycle_of_us(mdfw_time_us() + us); }
+static uint64_t deadline(uint64_t us) {
+  if (us) mdfw_time_settle();
+  return mdfw_cycle_of_us(mdfw_time_us() + us);
+}
 
 /* ------------------------------------------------------------------ */
 /* Events (SEV / WFE)                                                   */

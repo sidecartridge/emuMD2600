@@ -317,8 +317,8 @@ start.
   part of it; a turn that changes none of those bytes takes no time. What a
   timer's callback changes is a work of its own, beside core 0's.
 - **The 6507 reads the old bytes until the work ends**, and then all the new ones.
-  The core does nothing else meanwhile, and the other one goes on. A sleep or a
-  flash write that follows begins after it.
+  The core does nothing else meanwhile, and the other one goes on. A sleep, a
+  flash write or a wait with a time limit that follows begins after it.
 - **A page read half written ends the run** with status 12: the 6507 read two
   different bytes of one work before its end. One byte alone may be read, as it is
   old or new: a token that the program waits for. So if the work ends when only one
@@ -399,7 +399,8 @@ tools/mdfw run ... -O flash=f.bin -O settings=0 app.mdfw                     # t
   comes after, and the run ends with status 13. The report's `board` says which it was
   and its address. A run with no cut has the total in `mdfw.flash_writes`.
 - **The next run** is the power-on: it has the flash and the card as they were left, and
-  no more. A file of the card is as long as at its last `f_sync()` or `f_close()`. Without `settings=0`, a settings sector left blank gets Booster's settings made. With
+  no more. A file of the card is as long as at its last `f_sync()` or `f_close()`:
+  so it is after a reboot and a jump between Booster and the app, too. Without `settings=0`, a settings sector left blank gets Booster's settings made. With
   Booster, `mdfw.in_booster` says which image runs.
 - **A copy of an app** is not what the next run starts, as the app is the `.mdfw` that you
   give. So look at `mdfw.slot` in the run that was cut: 0, nothing wrote the slot's first

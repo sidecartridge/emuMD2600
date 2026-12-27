@@ -71,9 +71,15 @@ static void app_main(void) {
   CHECK(f_sync(&f) == FR_OK);
   f_puts(", lost", &f);
   f_puts("lost", &g);
-  mdfw_runtime_fatfs_power_cut();
-  CHECK(f_close(&g) == FR_OK && f_close(&f) == FR_OK);
+  /* Two FILs of one file: what either syncs or closes is there. */
+  FIL one, two;
+  CHECK(f_open(&one, "/two.txt", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+  CHECK(f_open(&two, "/two.txt", FA_WRITE) == FR_OK);
+  f_puts("closed", &two);
+  CHECK(f_close(&two) == FR_OK);
+  mdfw_runtime_fatfs_forget(true);
   FILINFO cut;
+  CHECK(f_stat("/two.txt", &cut) == FR_OK && cut.fsize == 6 && f_unlink("/two.txt") == FR_OK);
   CHECK(f_stat("/cut.txt", &cut) == FR_OK && cut.fsize == 4);
   CHECK(f_stat("/new.txt", &cut) == FR_OK && cut.fsize == 0);
   CHECK(f_unlink("/cut.txt") == FR_OK && f_unlink("/new.txt") == FR_OK);

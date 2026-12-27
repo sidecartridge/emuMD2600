@@ -57,12 +57,12 @@ enum {
  * core wakes from does not count as made. */
 bool mdfw_idle(unsigned source);
 /* A poll that took something: one that only looks may go on for ever. The core is
- * woken by that source too from now on. With declared time the round begins again, so a
+ * woken by that source too when it waits in this turn. With declared time the round begins again, so a
  * core waits in the same place of its loop after a work, wherever it was before:
  * what comes during the work is found in the same order. */
 void mdfw_found(unsigned source);
-/* The source has something: the cores that wait in an idle poll have their turn,
- * if they ever polled it. */
+/* The source has something: the cores that polled it in the turn that ended in an
+ * idle poll have theirs. */
 void mdfw_wake(unsigned source);
 /* A variable that a loop may be looking at has changed: the cores that wait in
  * an idle poll, of anything, have their turn. A sleep goes on. */

@@ -80,6 +80,45 @@ static void check_three(const char *options) {
   }
 }
 
+/* ---- Two cores that try a lock --------------------------------------------- */
+
+static mutex_t s_mutex;
+static volatile unsigned s_tries;
+static void tries(void) {
+  for (;;) {
+    if (mutex_try_enter(&s_mutex, NULL)) {
+      s_tries++;
+      mutex_exit(&s_mutex);
+    }
+    tight_loop_contents();
+  }
+}
+static void core1_holds(void) {
+  sleep_us(500);
+  while (!mutex_try_enter(&s_mutex, NULL)) tight_loop_contents();
+  sleep_ms(1);
+  mutex_exit(&s_mutex);
+  tries();
+}
+static void fw_tries(void) {
+  serve();
+  mutex_init(&s_mutex);
+  mutex_enter_blocking(&s_mutex);
+  multicore_launch_core1(core1_holds);
+  sleep_ms(1);
+  mutex_exit(&s_mutex);
+  tries();
+}
+/* Neither wakes the other for ever: each has failed once. */
+static void check_tries(void) {
+  start(fw_tries, "");
+  while (mdfw_time_us() < 5000) console_cycle(0x80, 0, 0);
+  s_tries = 0;
+  for (int n = 0; n < 100; n++) console_cycle(0x80, 0, 0);
+  CHECK(s_tries && s_tries < 1000);
+  stop();
+}
+
 /* ---- A loop that follows the bus -------------------------------------- */
 
 static uint32_t s_seen[8], s_pin_reads;
@@ -1051,6 +1090,7 @@ int main(int argc, char **argv) {
   }
   check_three("");
   check_three("every_cycle=1");
+  check_tries();
   check_follow("");
   check_follow("every_cycle=1");
   check_loop("", false);

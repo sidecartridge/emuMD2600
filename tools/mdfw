@@ -794,10 +794,13 @@ def cmd_run(args):
 
     # Before anything is removed: what each file that the script saves is, too.
     saves = script_saves(args.script) if args.script and os.path.isfile(args.script) else []
-    real = {os.path.realpath(args.script or ""): "the script", os.path.realpath(rom): "the ROM"}
+    def file_id(path):  # some disks ignore case
+        return os.stat(path)[1:3] if os.path.exists(path) else os.path.realpath(path)
+    known = {file_id(args.script or ""): "the script", file_id(rom): "the ROM"}
     for path in saves:
-        if real.setdefault(os.path.realpath(path), path) != path:
-            fail("%s: '%s' is %s" % (args.script, path, real[os.path.realpath(path)]))
+        what = known.setdefault(file_id(path), path)
+        if what != path:
+            fail("%s: '%s' is %s" % (args.script, path, what))
 
     stella = stella_path(args, proj)
     warn_if_stale(stella)

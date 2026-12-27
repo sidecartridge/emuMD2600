@@ -604,6 +604,28 @@ static void check_between(void) {
   stop();
 }
 
+/* Other banks, which have the last half of these: the first half is served until
+ * a switch, and what is written there is as late as before. */
+static const BankScheme F8 = {.name = "F8", .banks = 2, .first = 0xFF8, .groupBits = 1, .groups = 1};
+static int64_t on_first(alarm_id_t id, void *arg) {
+  s_rom[0][0x200] = E(0x55);
+  return 0;
+}
+static void fw_half(void) {
+  romemul_start(s_rom[0]);
+  banks_start(s_rom, &F8);
+  add_alarm_in_us(20000, on_first, NULL, true);
+  sleep_us(19900);
+  banks_start(s_rom[1], &F8);
+  for (;;) tight_loop_contents();
+}
+static void check_half(void) {
+  start(fw_half, "time=1");
+  console_until_us(20000);
+  CHECK(until(0x1200, 0x55) == in_cycles(330) && !s_end_code);
+  stop();
+}
+
 /* An alarm's work in flight: core 0 starts the ROM again (1), and it is as late as
  * before. It writes a byte of core 0's work over (2): that page is half written
  * all the same. */
@@ -638,23 +660,26 @@ static void check_beside(void) {
   stop();
 }
 
-/* A sleep begins when the work before it is over, and so does a flash write. */
+/* A sleep, a flash write and a wait with a limit begin when the work before them
+ * is over. */
 static void fw_then(void) {
   romemul_start(s_rom[0]);
   const int w = romemul_watchStart(0x100);
   while (!romemul_watchTake(w)) tight_loop_contents();
   s_rom[0][0x200] = E(0x11);
-  if (s_case) {
+  if (s_case == 1) {
     static const uint8_t page[FLASH_PAGE_SIZE];
     flash_range_program(0x300000, page, sizeof(page));
   } else {
-    sleep_us(496);
+    uint32_t word;
+    if (s_case == 0) sleep_us(496);
+    else multicore_fifo_pop_timeout_us(496, &word);
   }
   s_rom[0][0x200] = E(0x12);
   for (;;) tight_loop_contents();
 }
 static void check_then(void) {
-  for (s_case = 0; s_case < 2; s_case++) {
+  for (s_case = 0; s_case < 3; s_case++) {
     start(fw_then, "time=1");
     console_read(0x1100);
     CHECK(until(0x1200, 0x11) == in_cycles(330));
@@ -877,6 +902,7 @@ int main(void) {
     check_late();
     check_newer();
     check_between();
+    check_half();
     check_beside();
     check_then();
     check_looks();

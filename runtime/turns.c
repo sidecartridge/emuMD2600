@@ -53,7 +53,7 @@ typedef struct {
   uint64_t busy;     /* and not before this one */
   uint64_t asked;    /* the earliest time it asked about in this turn */
   uint64_t polled;   /* sources polled in this turn, a bit each */
-  uint64_t sources;  /* and since it started */
+  uint64_t sources;  /* and those that it took something from too */
   uint64_t watching; /* while it waits: the ones that wake it */
   bool idle;         /* it waits in a loop that found nothing */
   unsigned clock_reads, spins;
@@ -115,7 +115,7 @@ static void park(core_t *c) {
   give(c->from);
   while (s_turn != s_self) pthread_cond_wait(&s_given[s_self], &s_lock);
   pthread_mutex_unlock(&s_lock);
-  c->polled = c->watching = 0;
+  c->polled = c->sources = c->watching = 0;
   c->clock_reads = c->spins = 0;
   c->asked = MDFW_NEVER;
   if (c->stopping) pthread_exit(NULL);
@@ -290,7 +290,7 @@ void mdfw_wait_forever(void) {
 static void idle_wait(core_t *c, uint64_t cycles) {
   uint64_t until = mdfw_board->cycle + (s_every_cycle ? 1u : cycles);
   if (c->asked < until) until = c->asked;
-  c->watching = c->sources; /* the ones that had something in this turn too */
+  c->watching = c->sources;
   c->idle = true;
   mdfw_wait(NULL, NULL, until > mdfw_board->cycle ? until : mdfw_board->cycle + 1u);
   c->idle = false;
