@@ -21,6 +21,7 @@
 #include "mdfw.h"
 #include "pico.h"
 #include "runtime.h"
+#include "shim/pico/runtime_init.h" /* by its path: a project may have one of its own */
 #include "turns.h"
 
 /* ------------------------------------------------------------------ */
@@ -244,8 +245,24 @@ __attribute__((weak)) void mdfw_runtime_wifi_power_off(void) {}
 __attribute__((weak)) void mdfw_runtime_bt_poll(void) {}
 __attribute__((weak)) void mdfw_runtime_bt_power_off(void) {}
 
+/* pico/runtime_init.h's, in their order. A constructor adds each, as the .mdfw is
+ * loaded, so the list is in what a reboot finds in the RAM. */
+static mdfw_initializer_t *s_initializers;
+void mdfw_add_initializer(mdfw_initializer_t *initializer) {
+  mdfw_initializer_t **at = &s_initializers;
+  while (*at && strcmp((*at)->priority, initializer->priority) <= 0) at = &(*at)->next;
+  initializer->next = *at;
+  *at = initializer;
+}
+void mdfw_runtime_initialize(int core) {
+  for (const mdfw_initializer_t *i = s_initializers; i; i = i->next) {
+    if (core == 0 || i->priority[0] == 'Z') i->run();
+  }
+}
+
 /* Core 0: all of the firmware's main(). */
 static void core0(void) {
+  mdfw_runtime_initialize(0);
   s_init_rc = mdfw_app.init ? mdfw_app.init() : 0;
   s_started = true;
   if (s_init_rc != 0) {
@@ -476,6 +493,7 @@ static bool cycles_until(const emumd2600_cycle_t *c) {
   }
   if (c->write && c->addr >= 0x1000 && s_answer.drive) contention(c->addr);
   if (!c->write && c->addr >= 0x1000) mdfw_time_taken(c->addr);
+  if (mdfw_engine_stuffed() && c->write) mdfw_board->stuffed_writes++;
   hash(c->cycle << 29 ^ (uint64_t)c->addr << 16 ^ (uint64_t)s_answer.data << 8 ^ s_answer.drive);
   return true;
 }
@@ -550,6 +568,7 @@ static const emumd2600_variable_t *all_variables(void) {
   const emumd2600_variable_t board[] = {
       {"mdfw.contentions", &s_board.contentions, sizeof(s_board.contentions)},
       {"mdfw.served", &s_board.served, sizeof(s_board.served)},
+      {"mdfw.stuffed_writes", &s_board.stuffed_writes, sizeof(s_board.stuffed_writes)},
       {"mdfw.dark_reads", &s_board.dark_reads, sizeof(s_board.dark_reads)},
       {"mdfw.declared_time", &s_board.declared_time, sizeof(s_board.declared_time)},
       {"mdfw.flash_writes", &s_board.flash_writes, sizeof(s_board.flash_writes)},
@@ -636,7 +655,7 @@ static int plugin_power_on(const emumd2600_host_t *host, uint64_t cycle) {
   s_board.contentions = s_board.served = 0;
   s_board.dark_reads = s_board.changes = 0;
   s_board.declared_time = 0;
-  s_board.flash_writes = 0;
+  s_board.flash_writes = s_board.stuffed_writes = 0;
   boot(host, COLD);
   const char *path = mdfw_option("booster");
   if (path && *path) {

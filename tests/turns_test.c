@@ -22,6 +22,7 @@
 #include "pico/rand.h"
 #include "pico/stdlib.h"
 #include "pico/sync.h"
+#include "runtime.h"
 #include "turns.h"
 
 extern bool romemul_start(const uint8_t *rom);
@@ -354,6 +355,37 @@ static void check_stuff(const char *options) {
   console_read(0x1000);
   CHECK(s_ended_at == 8);
   CHECK(!s_end_code);
+  stop();
+}
+
+/* A loop round the level alone waits for the first byte, which an alarm gives. The
+ * report counts the writes that got one, and not a read that did. */
+static int64_t on_stream(alarm_id_t id, void *arg) {
+  romemul_stuffStream(s_bytes, 6);
+  return 0;
+}
+static void fw_first(void) {
+  s_left = 0;
+  serve();
+  romemul_stuffStart();
+  add_alarm_in_us(1000, on_stream, NULL, true);
+  while (!romemul_stuffFifoLevel()) {
+  }
+  s_left = (uint32_t)mdfw_time_us();
+  for (;;) tight_loop_contents();
+}
+static void check_first(const char *options) {
+  start(fw_first, options);
+  store(0x5B, 0xFF); /* no stream yet */
+  while (mdfw_time_us() < 1100) console_read(0x1000);
+  CHECK(s_left == 1000 && mdfw_board->stuffed_writes == 0);
+  for (int i = 0; i < 3; i++) store(0x5B, 0xFF);
+  store(0x80, 0xFF); /* the RAM */
+  console_read(0x1000);
+  low(0x5B); /* a read */
+  CHECK(mdfw_board->stuffed_writes == 3);
+  for (int i = 0; i < 4; i++) store(0x5B, 0xFF); /* and two are left */
+  CHECK(mdfw_board->stuffed_writes == 5 && !s_end_code);
   stop();
 }
 
@@ -1101,6 +1133,8 @@ int main(int argc, char **argv) {
   check_stuff("");
   check_stuff("every_cycle=1");
   check_stuff_late();
+  check_first("");
+  check_first("every_cycle=1");
   check_wake_idle();
   check_clock();
   check_waits();

@@ -238,6 +238,9 @@ those gets a warning. With no `uuid`, a `uuid.txt` beside
 - **Headers** are looked for in your `shims`, then in the runtime's own (the Pico
   SDK, FatFs, `debug.h`), then in your `include` folders. A header that includes
   another in quotes finds the one beside it first.
+- **`pico/runtime_init.h`** has the `PICO_RUNTIME_INIT_FUNC_*` macros. Those functions
+  run before `main()`, in the order of their priorities, at each start of the board,
+  and the `PER_CORE` ones on core 1 too. The SDK's own ones are not there.
 - **`EMUMD=1`** is defined, and `PICO_ON_DEVICE=0`, for code that has to differ.
 - **Pointers have 64 bits here.** `(uint32_t)&symbol - XIP_BASE` needs
   `uintptr_t`, and a pointer does not fit in the FIFO between the cores. Enums and
@@ -705,6 +708,8 @@ with an error. It returns false beside a bank-switching scheme's watchers or you
 - **It looks at the first access outside the cartridge**, and not again until the
   6507 has read the cartridge. Until then it keeps the lines low, over the RAM's
   bytes too: code that stuffs runs from the cartridge.
+- **`mdfw.stuffed_writes`** in the report counts the writes that got a byte. If it is
+  less than the stream had, a read took one, or the 6507 wrote less.
 - **What a pass does not say.** On the board the 6507 and the cartridge drive the
   same lines against each other, which some consoles may not stand. A run here says
   nothing about that, nor about whether the byte is there in time.
