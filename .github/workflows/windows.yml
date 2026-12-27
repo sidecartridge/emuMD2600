@@ -33,16 +33,18 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - name: Ubuntu, with a user
+      - name: Ubuntu, with a user of its own
         run: |
           wsl --install -d Ubuntu-24.04 --no-launch
-          wsl -d Ubuntu-24.04 -u root -- bash -ec 'useradd -m -s /bin/bash dev; echo "dev ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/dev'
+          wsl -d Ubuntu-24.04 -u root -- bash -ec 'useradd -m -s /bin/bash dev; echo "dev ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/dev; printf "[user]\ndefault=dev\n" >> /etc/wsl.conf'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          wsl --terminate Ubuntu-24.04 # Windows' disk is the default user's from the next start
           exit $LASTEXITCODE
       - name: The machine
         run: |
           wsl --version
           wsl --list --verbose
-          wsl -d Ubuntu-24.04 -u dev --cd / -- bash -ec 'uname -a; grep -q WSL2 /proc/version; nproc; free -g; df -h / /mnt/c'
+          wsl -d Ubuntu-24.04 -u dev --cd / -- bash -ec 'uname -a; grep -q WSL2 /proc/version; id; cat /etc/wsl.conf; ls -ld /mnt/c; nproc; free -g; df -h / /mnt/c'
           exit $LASTEXITCODE
       - name: Install what the README says
         run: |
