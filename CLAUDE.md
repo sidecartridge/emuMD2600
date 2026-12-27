@@ -40,6 +40,7 @@ These rules win over "Working style" below where the two differ.
   in a Linux container. `docs/GUIDE.md` has the details.
 - `.github/workflows/apple-silicon.yml` runs `make check` on GitHub's Mac, for each version's tag
   or when asked for.
+- `.github/workflows/windows.yml` does the same in WSL2 on GitHub's Windows, and when it changes.
 - This computer is shared: `JOBS=4 nice make stella`.
 - Stella's changes are committed in the fork, on its `emumd2600` branch. `stella/build-stella.sh` names
   the commit, so a change there needs the new commit here.

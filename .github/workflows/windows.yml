@@ -1,0 +1,62 @@
+# make check on Windows with WSL2, with no window: a clone in Linux's own folder
+# and one in Windows', for each version, when this file changes, or when asked
+# for (Actions, "Run workflow").
+#
+# GitHub's Windows machine freezes now and then as WSL2 starts
+# (actions/runner-images#14938). Only the job's limit ends it: run it again.
+name: Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths: [".github/workflows/windows.yml"] # not looked at for a tag
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: WSL2, ${{ matrix.folder }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        folder: [/home/dev, /mnt/c/dev]
+    env:
+      WSL_UTF8: 1
+      FOLDER: ${{ matrix.folder }}
+      WSLENV: FOLDER:GITHUB_REPOSITORY:GITHUB_SHA
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Ubuntu, with a user
+        run: |
+          wsl --install -d Ubuntu-24.04 --no-launch
+          wsl -d Ubuntu-24.04 -u root -- bash -ec 'useradd -m -s /bin/bash dev; echo "dev ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/dev'
+          exit $LASTEXITCODE
+      - name: The machine
+        run: |
+          wsl --version
+          wsl --list --verbose
+          wsl -d Ubuntu-24.04 -u dev --cd / -- bash -ec 'uname -a; grep -q WSL2 /proc/version; nproc; free -g; df -h / /mnt/c'
+          exit $LASTEXITCODE
+      - name: Install what the README says
+        run: |
+          wsl -d Ubuntu-24.04 -u dev --cd / -- bash -ec 'sudo apt-get update -q; sudo apt-get install -yq git make g++ pkg-config python3 libsdl2-dev libpng-dev libslirp-dev libglib2.0-dev'
+          exit $LASTEXITCODE
+      - name: Clone
+        run: |
+          wsl -d Ubuntu-24.04 -u dev --cd / -- bash -ec 'mkdir -p $FOLDER; cd $FOLDER; git clone -q https://github.com/$GITHUB_REPOSITORY.git emuMD2600; cd emuMD2600; git checkout -q $GITHUB_SHA; git log --oneline -1'
+          exit $LASTEXITCODE
+      - name: make stella
+        run: |
+          wsl -d Ubuntu-24.04 -u dev --cd / -- bash -ec 'cd $FOLDER/emuMD2600; make stella'
+          exit $LASTEXITCODE
+      - name: make check
+        run: |
+          wsl -d Ubuntu-24.04 -u dev --cd / -- bash -ec 'cd $FOLDER/emuMD2600; make -k check; git status --short'
+          exit $LASTEXITCODE
