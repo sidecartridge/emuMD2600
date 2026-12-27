@@ -13,6 +13,7 @@
 #include "channel.h"
 #include "engine.h"
 #include "hardware/flash.h"
+#include "hardware/pio.h"
 #include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "pico/multicore.h"
@@ -22,6 +23,7 @@
 
 extern int romemul_watchStart(uint32_t addr);
 extern uint32_t romemul_watchTake(int watch);
+extern int romemul_hotspotGroupStart(uint32_t first, uint32_t bits);
 extern void romemul_stop(void);
 
 #define E(byte) ((RomemulEntry)(0xFF00u | (uint8_t)(byte)))
@@ -548,6 +550,172 @@ static void check_page_work(void) {
   stop();
 }
 
+/* ---- What a second review found --------------------------------------------- */
+
+static volatile unsigned s_case;
+static void one_byte(void) { s_rom[0][0x200] = E(0xB0 + ++s_told); }
+static void fw_newer(void) {
+  s_told = 0;
+  romemul_start(s_rom[0]);
+  banks_start(s_rom, &F4);
+  banks_setPageWork(one_byte);
+  const int w = romemul_watchStart(0x100);
+  for (;;) {
+    if (romemul_watchTake(w)) s_rom[0][0x200] = E(0xAA);
+    tight_loop_contents();
+  }
+}
+/* A long work's byte does not land over what a later and shorter one left there. */
+static void check_newer(void) {
+  start(fw_newer, "time=1");
+  console_read(0x1100);
+  uint8_t last = 0; /* and then B1 and B2 */
+  for (int i = 0; i < 700; i++) {
+    if (i == 10 || i == 330) {
+      console_cycle(0x1FF5, 0, 0);
+      pass(1);
+      console_cycle(0x1FF4, 0, 0);
+    }
+    const uint8_t now = console_read(0x1200);
+    CHECK(now >= last);
+    last = now;
+  }
+  CHECK(last == 0xB2 && !s_end_code);
+  stop();
+}
+
+/* Banks, one of them alone, and the banks again: what was written between is there. */
+static void fw_between(void) {
+  romemul_start(s_rom[0]);
+  banks_start(s_rom, &F4);
+  sleep_ms(1);
+  romemul_stop();
+  romemul_start(s_rom[0]);
+  s_rom[0][0x300] = E(0x55);
+  s_rom[0][0x301] = E(0x56);
+  sleep_ms(1);
+  banks_start(s_rom, &F4);
+  for (;;) tight_loop_contents();
+}
+static void check_between(void) {
+  start(fw_between, "time=1");
+  console_until_us(40000);
+  CHECK(console_read(0x1300) == 0x55 && console_read(0x1301) == 0x56 && !s_end_code);
+  stop();
+}
+
+/* An alarm's work in flight: core 0 starts the ROM again (1), and it is as late as
+ * before. It writes a byte of core 0's work over (2): that page is half written
+ * all the same. */
+static int64_t on_page(alarm_id_t id, void *arg) {
+  s_rom[0][0x200] = E(0x55);
+  return 0;
+}
+static void fw_beside(void) {
+  romemul_start(s_rom[0]);
+  add_alarm_in_us(20000, on_page, NULL, true);
+  sleep_us(s_case == 2 ? 19900 : 20020);
+  if (s_case == 1) {
+    romemul_stop();
+    romemul_start(s_rom[0]);
+  }
+  if (s_case == 2) s_rom[0][0x200] = s_rom[0][0x201] = E(0x44);
+  for (;;) tight_loop_contents();
+}
+static void check_beside(void) {
+  for (s_case = 0; s_case < 2; s_case++) {
+    start(fw_beside, "time=1");
+    console_until_us(20000);
+    CHECK(until(0x1200, 0x55) == in_cycles(330));
+    stop();
+  }
+  start(fw_beside, "time=1");
+  console_until_us(20050);
+  console_read(0x1200);
+  CHECK(!s_end_code);
+  console_read(0x1201);
+  CHECK(s_end_code == EMUMD2600_END_FAULT);
+  stop();
+}
+
+/* A sleep begins when the work before it is over, and so does a flash write. */
+static void fw_then(void) {
+  romemul_start(s_rom[0]);
+  const int w = romemul_watchStart(0x100);
+  while (!romemul_watchTake(w)) tight_loop_contents();
+  s_rom[0][0x200] = E(0x11);
+  if (s_case) {
+    static const uint8_t page[FLASH_PAGE_SIZE];
+    flash_range_program(0x300000, page, sizeof(page));
+  } else {
+    sleep_us(496);
+  }
+  s_rom[0][0x200] = E(0x12);
+  for (;;) tight_loop_contents();
+}
+static void check_then(void) {
+  for (s_case = 0; s_case < 2; s_case++) {
+    start(fw_then, "time=1");
+    console_read(0x1100);
+    CHECK(until(0x1200, 0x11) == in_cycles(330));
+    const unsigned n = until(0x1200, 0x12);
+    CHECK(n >= in_cycles(496 + 330) && n <= in_cycles(496 + 330) + 2);
+    stop();
+  }
+}
+
+/* A report that is looked at, and left there until something else comes. */
+static void fw_looks(void) {
+  s_told = 0;
+  const int sm = romemul_hotspotGroupStart(0x700, 2);
+  romemul_start(s_rom[0]);
+  const int w = romemul_watchStart(0x100);
+  for (;;) {
+    if (!pio_sm_is_rx_fifo_empty(pio2, (uint)sm) && s_told) {
+      pio_sm_get(pio2, (uint)sm);
+      s_told += 100;
+    }
+    if (romemul_watchTake(w)) s_told++;
+    tight_loop_contents();
+  }
+}
+static void check_looks(void) {
+  start(fw_looks, "time=1");
+  console_read(0x1700);
+  pass(100);
+  console_read(0x1100);
+  pass(100);
+  CHECK(s_told == 101 && !s_end_code);
+  stop();
+}
+
+/* The ROM stops in a cycle of a WSYNC: a later work owes nothing to it. */
+static int64_t on_stop(alarm_id_t id, void *arg) {
+  romemul_stop();
+  return 0;
+}
+static int64_t on_start(alarm_id_t id, void *arg) {
+  romemul_start(s_rom[0]);
+  return 0;
+}
+static void fw_stops(void) {
+  add_alarm_in_us(20000, on_stop, NULL, true);
+  add_alarm_in_us(20400, on_start, NULL, true);
+  fw_page();
+}
+static void check_stops(void) {
+  start(fw_stops, "time=1");
+  console_until_us(19800);
+  console_read(0x1100);
+  s_bus_cycle += in_cycles(400);
+  console_read(0x1200);
+  console_until_us(20500);
+  console_read(0x1100);
+  console_read(0x1201);
+  CHECK(!s_end_code);
+  stop();
+}
+
 /* ---- A start ---------------------------------------------------------------- */
 
 static uint32_t s_wait_us MDFW_KEEP;
@@ -707,6 +875,12 @@ int main(void) {
     check_start();
     check_flash();
     check_late();
+    check_newer();
+    check_between();
+    check_beside();
+    check_then();
+    check_looks();
+    check_stops();
   }
   return test_result("durations_test");
 }

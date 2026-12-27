@@ -52,6 +52,34 @@ static void start(void (*fw)(void), const char *options) {
 }
 static void stop(void) { s_plugin->power_off(); }
 
+/* ---- Three watchers in a loop -------------------------------------------- */
+
+static volatile unsigned s_taken;
+static void fw_three(void) {
+  serve();
+  int w[3];
+  for (unsigned i = 0; i < 3; i++) w[i] = romemul_watchStart(0x101 + i);
+  for (;;) {
+    for (int i = 0; i < 3; i++) {
+      if (romemul_watchTake(w[i])) s_taken++;
+    }
+    tight_loop_contents();
+  }
+}
+/* Each wakes the core, the one that it has just taken too. */
+static void check_three(const char *options) {
+  for (uint16_t at = 0x1101; at < 0x1104; at++) {
+    s_taken = 0;
+    start(fw_three, options);
+    for (unsigned i = 1; i <= 10; i++) {
+      console_read(at);
+      CHECK(s_taken == i);
+      for (int n = 0; n < 5; n++) console_cycle(0x80, 0, 0);
+    }
+    stop();
+  }
+}
+
 /* ---- A loop that follows the bus -------------------------------------- */
 
 static uint32_t s_seen[8], s_pin_reads;
@@ -1021,6 +1049,8 @@ int main(int argc, char **argv) {
     fprintf(stderr, "turns_test %s: %s\n", argv[1], s_fails ? "FAIL" : "OK");
     return s_fails ? 1 : 0;
   }
+  check_three("");
+  check_three("every_cycle=1");
   check_follow("");
   check_follow("every_cycle=1");
   check_loop("", false);

@@ -36,8 +36,11 @@ void mdfw_time_reset(void);
 bool mdfw_time_on(void);
 
 /* The 6507 is served from here from now on. What is there already is there, but
- * for what a work has in flight in a part that was served before. */
-void mdfw_time_serve(const void *entries, size_t count);
+ * for what a work has in flight in a part that was served before, and for what
+ * this turn has written there: that too, if nothing was served (`dark`). */
+void mdfw_time_serve(const void *entries, size_t count, bool dark);
+/* A cycle's answer begins: it may be of nothing served. */
+void mdfw_time_unasked(void);
 /* The entry at `at` as the 6507 reads it. */
 uint32_t mdfw_time_entry(const void *at);
 /* The 6507 has taken the byte of the last one asked for. */
@@ -52,7 +55,11 @@ void mdfw_time_landed(const void *at);
 void mdfw_time_worked(int core);
 void mdfw_time_interrupted(void);
 void mdfw_time_page(void);
-/* The works that are over by now have landed. */
+/* What the core has written in this turn takes its time now: before a sleep or
+ * a flash write, which begin after it. */
+void mdfw_time_settle(void);
+/* The works that are over by now have landed, in the order that they began: a
+ * byte never goes back to what an older one wrote. */
 void mdfw_time_land(void);
 
 /* flash.c: the core that calls it is busy with the flash. */

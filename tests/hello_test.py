@@ -179,6 +179,8 @@ def check_replace(tmp):
 
 def check_links(tmp):
     """Another list of sources, or other flags for the linker, links again."""
+    tmp = os.path.join(tmp, "links")
+    os.makedirs(tmp)
     for name, text in (("a.c", '#include "mdfw.h"\nconst mdfw_app_t mdfw_app = {.name = "links"};\n'),
                        ("b.c", "int b;\n")):
         with open(os.path.join(tmp, name), "w") as f:

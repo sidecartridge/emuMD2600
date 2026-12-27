@@ -36,6 +36,9 @@ uint64_t mdfw_cycle_of_us(uint64_t us); /* the first with that time reached */
 bool mdfw_wait(bool (*ready)(void *), void *arg, uint64_t until);
 __attribute__((noreturn)) void mdfw_wait_forever(void);
 
+/* The other turns of this cycle, and then this one goes on. */
+void mdfw_yield(void);
+
 /* What a loop may poll. Two polls are the same one only if they ask the same
  * source: a loop that watches two things goes round once more. */
 enum {
@@ -53,11 +56,13 @@ enum {
  * turn up, and returns true when the core has it again: ask again. The poll a
  * core wakes from does not count as made. */
 bool mdfw_idle(unsigned source);
-/* A poll that found something. With declared time the round begins again, so a
+/* A poll that took something: one that only looks may go on for ever. The core is
+ * woken by that source too from now on. With declared time the round begins again, so a
  * core waits in the same place of its loop after a work, wherever it was before:
  * what comes during the work is found in the same order. */
-void mdfw_found(void);
-/* The source has something: the cores that polled it have their turn. */
+void mdfw_found(unsigned source);
+/* The source has something: the cores that wait in an idle poll have their turn,
+ * if they ever polled it. */
 void mdfw_wake(unsigned source);
 /* A variable that a loop may be looking at has changed: the cores that wait in
  * an idle poll, of anything, have their turn. A sleep goes on. */

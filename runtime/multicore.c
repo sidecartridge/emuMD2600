@@ -122,6 +122,7 @@ static bool fifo_pop(uint32_t *v, uint64_t until) {
   *v = f->buf[f->head];
   f->head = (f->head + 1) % FIFO_DEPTH;
   f->count--;
+  mdfw_found(MDFW_POLL_FIFO_IN);
   mdfw_wake(MDFW_POLL_FIFO_OUT);
   return true;
 }
@@ -130,7 +131,6 @@ bool multicore_fifo_rvalid(void) {
   fifo_t *f = fifo_in();
   if (has_word(f)) mdfw_spin();
   else mdfw_idle(MDFW_POLL_FIFO_IN);
-  if (has_word(f)) mdfw_found();
   return has_word(f);
 }
 
