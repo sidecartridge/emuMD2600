@@ -104,8 +104,10 @@ Python 3, SDL2 and libpng.
 
 #### Windows
 
-Use WSL2 and follow the Linux steps in it. It should work, but we have not tested it
-yet.
+Use WSL2 with Ubuntu, and follow the Linux steps in it. We test it on 24.04 with no
+window: nobody has told us yet how the window, the sound and a joystick go there. Clone
+in Linux's own folder (`~`): one of Windows' (`/mnt/c`) works too, but the checks take
+almost twice as long.
 
 ### 2. Get it, and build its Stella
 
