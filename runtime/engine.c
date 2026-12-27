@@ -7,10 +7,12 @@
  *              firmware's romemul.c and its PIO programs, with the functions
  *              of romemul.h. It serves the firmware's own memory, read at
  *              each cycle, so what the firmware writes there is what the 6507
- *              reads. It says nothing of the real one's timing.
+ *              reads: at once, or in its time (durations.h). It says nothing
+ *              of the real one's timing.
  */
 #include "engine.h"
 
+#include "durations.h"
 #include "hardware/pio.h"
 #include "pico.h"
 #include "runtime.h"
@@ -49,9 +51,40 @@ typedef struct {
   uint64_t blind_until;
 } watch_t;
 
+/* A watcher of 2^bits hotspots, of the firmware's own (banks.c has a scheme's):
+ * the address is reported when the bus arrives at the group, and not again
+ * until it has left it. */
+typedef struct {
+  bool on, inside;
+  uint16_t group;
+  uint32_t count;
+  uint16_t fifo[WATCH_DEPTH];
+} group_t;
+#define GROUP_BITS_MAX 7u
+#define GROUP_POLL(sm) (MDFW_POLL_WATCH + WATCHERS + (unsigned)(sm))
+
+/* Bus stuffing: when A12 falls onto $40-$7F, the TIA's mirror, the next byte of
+ * a stream pulls low the lines where it has a 0, until A12 is high again. The
+ * board has no line that says a write, so a read there takes a byte too; and it
+ * looks at the first cycle alone. Four bytes are read ahead. */
+#define STUFF_DEPTH 4u
+#define STUFF_POLL_LEFT GROUP_POLL(MDFW_MACHINES)
+#define STUFF_POLL_LEVEL (STUFF_POLL_LEFT + 1u)
+typedef struct {
+  bool claimed, on, watching;
+  bool armed; /* it has seen A12 high since the last time that it looked */
+  const uint8_t *next;
+  uint32_t left, count;
+  uint8_t fifo[STUFF_DEPTH];
+  uint8_t low; /* the lines that it holds */
+} stuff_t;
+
 #define QUARTER (ROMEMUL_ROM_SIZE / MDFW_QUARTERS)
 static const RomemulEntry *s_rom[MDFW_QUARTERS]; /* what each serves; NULL: not started */
 static watch_t s_watch[WATCHERS];
+static group_t s_group[MDFW_MACHINES];
+static stuff_t s_stuff;
+static uint32_t s_machines, s_group_bits; /* taken, and what the program has */
 static uint16_t s_addr; /* the port: A0-A12 */
 static uint8_t s_data;
 static bool s_switched;
@@ -59,11 +92,15 @@ static bool s_switched;
 void mdfw_engine_reset(void) {
   memset(s_rom, 0, sizeof(s_rom));
   memset(s_watch, 0, sizeof(s_watch));
+  memset(s_group, 0, sizeof(s_group));
+  s_stuff = (stuff_t){0};
+  s_machines = s_group_bits = 0;
   s_addr = 0;
   s_data = 0;
   s_switched = false;
   mdfw_banks_reset();
   mdfw_channel_reset();
+  mdfw_time_reset();
 }
 
 uint16_t mdfw_engine_addr(void) { return s_addr; }
@@ -86,10 +123,58 @@ bool mdfw_engine_switched(void) {
 
 bool mdfw_engine_live(void) { return s_rom[0] != NULL; }
 
+int mdfw_engine_claim(uint32_t count, uint32_t bits, uint32_t room) {
+  if (s_machines && s_group_bits != bits) return -1;
+  const uint32_t left = room > s_machines ? room - s_machines : 0;
+  s_machines += count < left ? count : left;
+  s_group_bits = bits;
+  if (count > left) return -1;
+  return (int)(s_machines - count);
+}
+
+static void watch_groups(uint16_t addr) {
+  for (uint32_t sm = 0; sm < s_machines; sm++) {
+    group_t *g = &s_group[sm];
+    if (!g->on) continue;
+    const bool was = g->inside;
+    g->inside = (addr & CE) && (addr & OFFSET_MASK) >> s_group_bits == g->group;
+    if (!g->inside || was) continue;
+    if (g->count < WATCH_DEPTH) g->fifo[g->count++] = addr & OFFSET_MASK;
+    mdfw_wake(GROUP_POLL(sm));
+  }
+}
+
+static void stuff_fill(void) {
+  while (s_stuff.left && s_stuff.count < STUFF_DEPTH) {
+    s_stuff.fifo[s_stuff.count++] = *s_stuff.next++;
+    s_stuff.left--;
+  }
+  mdfw_wake(STUFF_POLL_LEFT);
+  mdfw_wake(STUFF_POLL_LEVEL);
+}
+
+static void stuff_cycle(uint16_t addr) {
+  if (addr & CE) {
+    s_stuff.low = 0;
+    s_stuff.armed |= s_stuff.watching;
+    return;
+  }
+  if (!s_stuff.watching || !s_stuff.armed) return;
+  s_stuff.armed = false;
+  if ((addr & 0xC0) != 0x40 || !s_stuff.count) return;
+  s_stuff.low = (uint8_t)~s_stuff.fifo[0];
+  s_stuff.count--;
+  memmove(s_stuff.fifo, s_stuff.fifo + 1, s_stuff.count);
+  stuff_fill();
+}
+
 void mdfw_engine_cycle(uint16_t addr) {
   s_addr = addr;
+  mdfw_time_land();
   mdfw_banks_cycle(addr);
   mdfw_channel_cycle(addr);
+  watch_groups(addr);
+  stuff_cycle(addr);
   if (!(addr & CE)) return;
   const uint64_t now = mdfw_cycle();
   for (int i = 0; i < WATCHERS; i++) {
@@ -102,9 +187,11 @@ void mdfw_engine_cycle(uint16_t addr) {
 }
 
 emumd2600_answer_t mdfw_engine_answer(void) {
-  if (!mdfw_engine_live() || !(s_addr & CE)) return (emumd2600_answer_t){0, 0};
+  if (!mdfw_engine_live()) return (emumd2600_answer_t){0, 0};
+  if (!(s_addr & CE)) return (emumd2600_answer_t){0, s_stuff.low};
   const uint32_t offset = s_addr & OFFSET_MASK;
-  const RomemulEntry e = s_rom[offset / QUARTER][offset];
+  const RomemulEntry *at = &s_rom[offset / QUARTER][offset];
+  const RomemulEntry e = mdfw_time_on() ? (RomemulEntry)mdfw_time_entry(at) : *at;
   return (emumd2600_answer_t){(uint8_t)e, (uint8_t)ENTRY_DRIVE(e)};
 }
 
@@ -117,6 +204,8 @@ bool romemul_start(const RomemulEntry *rom) {
     return false;
   }
   for (uint32_t q = 0; q < MDFW_QUARTERS; q++) s_rom[q] = rom;
+  mdfw_time_serve(rom, ROMEMUL_ROM_SIZE);
+  for (uint32_t i = 0; i < ROMEMUL_ROM_SIZE; i++) mdfw_time_landed(&rom[i]); /* before it served */
   return true;
 }
 
@@ -142,7 +231,81 @@ uint32_t romemul_watchTake(int watchSm) {
   if (watchSm < 1 || watchSm > WATCHERS) panic("romemul_watchTake(%d): no such watcher", watchSm);
   watch_t *w = &s_watch[watchSm - 1];
   if (!w->events) mdfw_idle(MDFW_POLL_WATCH + (unsigned)watchSm - 1u);
+  if (w->events) mdfw_found();
   const uint32_t events = w->events;
   w->events = 0;
   return events;
+}
+
+int romemul_hotspotGroupStart(uint32_t first, uint32_t bits) {
+  if (bits < 1 || bits > GROUP_BITS_MAX || first & ((1u << bits) - 1u)) return -1;
+  const int sm = mdfw_engine_claim(1, bits, MDFW_MACHINES);
+  if (sm >= 0) s_group[sm] = (group_t){.on = true, .group = (uint16_t)((first & OFFSET_MASK) >> bits)};
+  return sm;
+}
+int romemul_hotspotStart(uint32_t first) { return romemul_hotspotGroupStart(first, 2); }
+
+static group_t *group_of(PIO pio, uint sm) {
+  if (pio != pio2 || sm >= MDFW_MACHINES || !s_group[sm].on) {
+    panic("the FIFO of a state machine that is not modelled: pio%d, %u", (int)(pio - pio0), sm);
+  }
+  return &s_group[sm];
+}
+
+bool pio_sm_is_rx_fifo_empty(PIO pio, uint sm) {
+  const group_t *g = group_of(pio, sm);
+  if (!g->count) mdfw_idle(GROUP_POLL(sm));
+  if (g->count) mdfw_found();
+  return !g->count;
+}
+
+uint32_t pio_sm_get(PIO pio, uint sm) {
+  group_t *g = group_of(pio, sm);
+  if (!g->count) return 0;
+  const uint32_t addr = g->fifo[0];
+  g->count--;
+  memmove(g->fifo, g->fifo + 1, g->count * sizeof(g->fifo[0]));
+  return addr;
+}
+
+void romemul_stuffWatch(bool enabled) {
+  s_stuff.watching = s_stuff.on && enabled;
+  s_stuff.armed |= s_stuff.watching && s_addr & CE;
+}
+
+/* On the board too, the engine that lets the pins go to the stuffing is a
+ * build's, and it has no drive mask. */
+bool romemul_stuffStart(void) {
+#if !defined(VCSROM_STUFF) || (VCSROM_STUFF == 0)
+  panic("romemul_stuffStart(): the build has no VCSROM_STUFF");
+#else
+  if (sizeof(RomemulEntry) != 1) panic("romemul_stuffStart(): not with the drive mask");
+  if (!mdfw_engine_live() || s_stuff.claimed) return false;
+  s_stuff.claimed = true;
+  /* Its watcher's program does not fit beside the hotspots', nor theirs beside
+   * it (a width that is not theirs): what it had taken by then stays taken. */
+  const bool fits = s_machines == 0;
+  if (s_machines < MDFW_MACHINES) s_machines++;
+  s_stuff.on = fits;
+  romemul_stuffWatch(fits);
+  return fits;
+#endif
+}
+
+void romemul_stuffStream(const uint8_t *bytes, uint32_t count) {
+  if (!s_stuff.on) return;
+  s_stuff.next = bytes;
+  s_stuff.left = count;
+  s_stuff.count = 0;
+  stuff_fill();
+}
+
+uint32_t romemul_stuffLeft(void) {
+  if (s_stuff.left) mdfw_idle(STUFF_POLL_LEFT);
+  return s_stuff.left;
+}
+
+uint32_t romemul_stuffFifoLevel(void) {
+  if (s_stuff.count) mdfw_idle(STUFF_POLL_LEVEL);
+  return s_stuff.count;
 }

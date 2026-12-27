@@ -19,6 +19,7 @@
  *              The lines settling, and so a stay that is too short, are not
  *              here.
  */
+#include "durations.h"
 #include "engine.h"
 #include "hardware/clocks.h"
 #include "pico.h"
@@ -35,7 +36,6 @@
 #define OFFSET_MASK (ROMEMUL_ROM_SIZE - 1u)
 #define CE 0x1000u
 #define GROUPS 2       /* whole banks: two at most */
-#define MACHINES 4     /* pio2's state machines: a start keeps its own */
 #define SLICE_BITS 4   /* vcsromBanks.current: a group's slice */
 #define MASKED (sizeof(RomemulEntry) == 2)
 #define DRIVEN 0xFF00u /* an entry's pins, with the mask */
@@ -66,13 +66,11 @@ typedef enum {
   DPC       /* hotspots, and DPC+'s data fetchers */
 } kind_t;
 
-static watcher_t s_watcher[MACHINES];
+static watcher_t s_watcher[MDFW_MACHINES];
 static uint32_t s_watchers; /* in use */
 static kind_t s_kind;
 static const RomemulEntry *s_banks;
 static const BankScheme *s_scheme; /* NULL: not started */
-static unsigned s_machines;        /* used by every start so far */
-static uint32_t s_group_bits;      /* the first start's: the program is loaded once */
 static bool s_quarters;            /* a start had slices: there is no second one */
 
 /* The firmware's banks.c has them; not all firmwares with a banks.h do. */
@@ -80,7 +78,6 @@ __attribute__((weak)) volatile BankStats vcsromBanks;
 
 void mdfw_banks_reset(void) {
   s_scheme = NULL;
-  s_machines = 0;
   s_quarters = false;
 }
 
@@ -138,7 +135,7 @@ void mdfw_banks_cycle(uint16_t addr) {
     /* With A12 low the group is all of it: only the first address of a run of
      * accesses outside the cartridge is seen, where Stella looks at each. */
     const bool inside = s_kind == LOW ? !(addr & CE)
-                                      : (addr & CE) && (addr & OFFSET_MASK) >> s_group_bits == w->group;
+                                      : (addr & CE) && (addr & OFFSET_MASK) >> s_scheme->groupBits == w->group;
     const bool seen = inside && !w->inside;
     if (seen && (s_kind != LOW || low_bank(addr) < s_scheme->banks)) queue(w, addr);
     w->inside = inside;
@@ -190,7 +187,7 @@ static uint32_t switch_bank(void) {
   if (s_kind == COUNTER) {
     bank = bank ? s_scheme->banks : (vcsromBanks.current + 1u) % s_scheme->banks;
   } else if (s_kind == SLICES) {
-    bank -= g << s_group_bits;
+    bank -= g << s_scheme->groupBits;
   }
   if (bank >= s_scheme->banks) {
     vcsromBanks.strays++;
@@ -215,6 +212,7 @@ __attribute__((weak)) const uint8_t *banks_dpcDisplay(void) { return NULL; }
 static void put(uint32_t offset, uint8_t byte) {
   for (uint32_t b = 0; b < s_scheme->banks; b++) {
     ((RomemulEntry *)s_banks)[b * ROMEMUL_ROM_SIZE + offset] = (RomemulEntry)(DRIVEN | byte);
+    mdfw_time_landed(&s_banks[b * ROMEMUL_ROM_SIZE + offset]);
   }
   mdfw_engine_changed();
 }
@@ -314,6 +312,7 @@ void banks_setPageWork(BanksPageWork work) { s_work = work; }
 
 static bool s_working;
 bool mdfw_banks_working(void) { return s_working; }
+void mdfw_banks_stopped(void) { s_working = false; }
 
 /* Whether it was due. */
 static bool page_work(uint32_t bank) {
@@ -322,8 +321,9 @@ static bool page_work(uint32_t bank) {
   const uint64_t start = mdfw_cycle();
   s_working = true;
   work();
+  mdfw_time_page();
   s_working = false;
-  /* In clk_sys cycles, of the emulated time it waited: it takes no other. */
+  /* In clk_sys cycles, of the emulated time it waited, and its declared one. */
   const uint32_t took =
       (uint32_t)((mdfw_cycle() - start) * clock_get_hz(clk_sys) / mdfw_clock_hz());
   vcsromPageWork.lastCycles = took;
@@ -334,6 +334,7 @@ static bool page_work(uint32_t bank) {
 }
 #else
 bool mdfw_banks_working(void) { return false; }
+void mdfw_banks_stopped(void) {}
 static bool page_work(uint32_t bank) {
   (void)bank;
   return false;
@@ -408,22 +409,19 @@ bool banks_start(const void *banks, const BankScheme *scheme) {
   /* A watcher's program is loaded once, for one width. The one for A12 low is
    * loaded by each start, and only two fit. */
   const uint32_t bits = kind == LOW ? 0 : scheme->groupBits;
-  const uint32_t room = kind == LOW ? 2 : MACHINES;
-  if (watchers && s_machines && (s_group_bits != bits || s_machines + watchers > room)) {
+  const uint32_t room = kind == LOW ? 2 : MDFW_MACHINES;
+  if (watchers && mdfw_engine_claim(watchers, bits, room) < 0) {
     return refused(scheme, "does not start: earlier starts keep their watchers");
   }
   if (scheme->quarters && s_quarters) {
     return refused(scheme, "does not start: an earlier start keeps the quarters");
   }
   s_quarters = s_quarters || scheme->quarters;
-  if (watchers) {
-    s_machines += watchers;
-    s_group_bits = bits;
-  }
 #if defined(VCSROM_CHANNEL) && (VCSROM_CHANNEL != 0)
   if (kind != HOTSPOTS) mdfw_log("banks_start: %s's loop does not hear the command channel", scheme->name);
 #endif
   s_banks = banks;
+  mdfw_time_serve(banks, (size_t)scheme->banks * ROMEMUL_ROM_SIZE);
   s_scheme = scheme;
   s_kind = kind;
   s_watchers = watchers;
@@ -464,11 +462,6 @@ bool banks_start(const void *banks, const BankScheme *scheme) {
 
 /* What a banks.c calls from the functions that these replace. */
 __attribute__((weak)) volatile uint32_t *romemul_baseFifo(void) { return NULL; }
-__attribute__((weak)) int romemul_hotspotGroupStart(uint32_t first, uint32_t bits) {
-  (void)first;
-  (void)bits;
-  return -1;
-}
 __attribute__((weak)) int romemul_lowWatchStart(void) { return -1; }
 __attribute__((weak)) bool romemul_quarterStart(const volatile uint32_t *table) {
   (void)table;
@@ -481,4 +474,5 @@ __attribute__((weak)) uint32_t romemul_quarterRefreshWord(void) { return 0; }
 void mdfw_banks_reset(void) {}
 void mdfw_banks_cycle(uint16_t addr) { (void)addr; }
 bool mdfw_banks_working(void) { return false; }
+void mdfw_banks_stopped(void) {}
 #endif

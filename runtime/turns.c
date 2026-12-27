@@ -22,6 +22,7 @@
 #include <ucontext.h>
 #endif
 
+#include "durations.h"
 #include "pico.h"
 #include "runtime.h"
 
@@ -49,6 +50,7 @@ typedef struct {
   bool (*ready)(void *);
   void *arg;
   uint64_t until;    /* the cycle it has its turn at, whatever happens */
+  uint64_t busy;     /* and not before this one */
   uint64_t asked;    /* the earliest time it asked about in this turn */
   uint64_t polled;   /* sources polled in this turn, a bit each */
   uint64_t watching; /* and while it waits: the ones that wake it */
@@ -247,6 +249,12 @@ void mdfw_core_stop(int core) {
   c->live = false;
 }
 
+void mdfw_core_busy(int core, uint64_t cycles) {
+  const uint64_t now = mdfw_board->cycle;
+  core_t *c = &s_core[core];
+  c->busy = (c->busy > now ? c->busy : now) + cycles;
+}
+
 /* ------------------------------------------------------------------ */
 /* Waiting                                                              */
 /* ------------------------------------------------------------------ */
@@ -303,6 +311,12 @@ bool mdfw_idle(unsigned source) {
   }
   idle_wait(c, (c->polled & (1ull << MDFW_POLL_BUS)) ? 1u : IDLE_CYCLES);
   return true;
+}
+
+void mdfw_found(void) {
+  if (s_self == MDFW_CONSOLE || !mdfw_time_on()) return;
+  s_core[s_self].polled = 0;
+  s_core[s_self].clock_reads = 0;
 }
 
 void mdfw_wake(unsigned source) {
@@ -383,6 +397,7 @@ void mdfw_turns_power_on(uint32_t clock_hz, bool every_cycle, bool cold) {
 }
 
 static bool due(const core_t *c) {
+  if (c->busy > mdfw_board->cycle) return false;
   return c->live && (c->woken || c->until <= mdfw_board->cycle || (c->ready && c->ready(c->arg)));
 }
 
@@ -392,7 +407,10 @@ void mdfw_turns_run(void) {
   mdfw_runtime_pins_advance();
   if (!mdfw_runtime_irqs_off()) {
     const bool pins = mdfw_runtime_pins_irq();
-    if (mdfw_runtime_run_timers(mdfw_time_us()) || pins) mdfw_runtime_irq_ran();
+    if (mdfw_runtime_run_timers(mdfw_time_us()) || pins) {
+      mdfw_runtime_irq_ran();
+      mdfw_time_interrupted();
+    }
   }
   for (unsigned n = 0; n < TURNS_A_CYCLE;) {
     bool any = false;
@@ -400,6 +418,7 @@ void mdfw_turns_run(void) {
       if (mdfw_runtime_halted() || !due(&s_core[i])) continue;
       s_core[i].woken = false;
       turn(i);
+      mdfw_time_worked(i);
       any = true;
       n++;
     }
@@ -418,7 +437,11 @@ uint64_t mdfw_turns_next(void) {
   if (button < next) next = button;
   for (int i = 0; i < 2; i++) {
     if (due(&s_core[i])) return mdfw_board->cycle + 1u; /* TURNS_A_CYCLE stopped it */
-    if (s_core[i].live && s_core[i].until < next) next = s_core[i].until;
+    if (!s_core[i].live) continue;
+    const core_t *c = &s_core[i];
+    /* What it is busy with may have hidden that it was woken. */
+    const uint64_t at = c->busy > mdfw_board->cycle ? c->busy : c->until;
+    if (at < next) next = at;
   }
   return next > mdfw_board->cycle ? next : mdfw_board->cycle + 1u;
 }

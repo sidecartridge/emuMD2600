@@ -40,6 +40,7 @@ extern "C" {
 #define EMUMD2600_END_BOOSTER 10    /* it jumped to Booster */
 #define EMUMD2600_END_CONTENTION 11 /* it drove the bus during a write */
 #define EMUMD2600_END_FAULT 12      /* the firmware failed: a panic, a race */
+#define EMUMD2600_END_POWER_CUT 13  /* the run asked for it, at a flash write */
 
 /* What the emulator gives the firmware at power-on. */
 typedef struct {

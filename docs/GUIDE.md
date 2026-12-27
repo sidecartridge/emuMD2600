@@ -54,12 +54,13 @@ says and runs that. Anything after `--` goes to Stella as it is:
 | 0 | every frame was run |
 | 1, 2 | `mdfw` or Stella could not start: read the message |
 | 3 | the ROM is missing or is not one, or the script or `--trace-at` cannot be read |
-| 4 | the picture, the report, the recording or the trace could not be saved |
+| 4 | the picture, the report, the recording or the trace could not be saved, or [a frame to save](#a-script-of-what-is-pressed) never came |
 | 5 | told to quit before the last frame |
 | 6 | the emulation stopped by itself |
 | 10 | a `.mdfw`'s board jumped to Booster, and there was none (`--booster`) |
 | 11 | it drove the bus while the 6507 was writing |
 | 12 | its firmware failed |
+| 13 | [the power was cut](#the-power-cut), as asked |
 | 16 to 99 | its firmware ended the run with this code |
 | 124 | `--timeout` |
 | 128 + N | stopped by signal N: a crash |
@@ -113,10 +114,17 @@ board's buttons, frame by frame:
 | `FRAME difficulty0 a\|b` | player 0's difficulty switch; `difficulty1` for player 1's |
 | `FRAME board [select] [up] [down]` | the Multi-device's own buttons, beside the options `select=`, `up=` and `down=` |
 | `FRAME set NAME VALUE` | writes a variable of `mdfw.ini`'s `[variables]`, by the name the report gives it: a whole number, `31` or `0x1F`. Written once: the firmware may change it after. A `const` one crashes the run |
+| `FRAME screenshot FILE` | saves the picture of that frame |
+| `FRAME report FILE` | saves the report up to the end of that frame |
 
 - **Frames** count from 0, as in the report's `lines`, and the lines go in their
   order. A frame begins when the ROM ends its VSYNC. A change is there from the
   start of its frame, and what is held stays until another line for the same thing.
+- **What a frame saves** is what a run that ends there would (`--frames 60` for frame
+  59), once the frame is drawn, whatever its place among that frame's lines. Two frames
+  in a row show the whole of a screen that draws half of itself in each. If the run ends
+  before the frame, there is no file, not even one from before, and a message says so.
+  With `-resetat` at that frame, it is saved before the console goes off.
 - **At power-on** the board starts before frame 0, so `0 board select` is a press
   after it. To hold a button from power-on, use `-O select=0+1000`.
 - **Until its first line** everything is as Stella starts it: nothing held, colour,
@@ -163,6 +171,9 @@ tools/mdfw run --tv pal --headless --frames 20 --trace run.trace tests/rom/trace
   `-resetat`, where `cycle` starts again at 0 and `frame` goes on. A real 6507 spends
   some cycles more there, which Stella does not have. A board that restarts leaves no
   line, as the 6507 does not stop.
+- **A plug-in's own `cycle`** (`include/emumd2600_plugin.h`) is one more: there the two reads
+  of the reset vector have a cycle each, and here the same one. It does not start again
+  at a reset, where it gets another.
 - **`# end` counts the accesses**, however the run ended. A file without it was cut: a
   crash, `--timeout`, or a disk that filled up, which ends the run with status 4. A run
   that could not start has no file.
@@ -193,6 +204,7 @@ emu/emumd2600/tools/mdfw skill install   # for coding agents, if you use them
 | (`mdfw` is `emu/emumd2600/tools/mdfw`) | |
 | `mdfw init [DIR]` | add `mdfw.ini` and the glue file |
 | `mdfw build` | build the `.mdfw` that `mdfw.ini` describes, in `build/` |
+| `mdfw build --replace OLD.c=NEW.c -o FILE` | the same with one source replaced: see below |
 | `mdfw run [FILE]` | run a ROM or a `.mdfw`; with no file, build and run `mdfw.ini`'s |
 | `mdfw info FILE.mdfw` | its name, version and interface |
 | `mdfw stella` | build Stella; `--list` and `--prune` look after the cache |
@@ -206,6 +218,12 @@ emu/emumd2600/tools/mdfw skill install   # for coding agents, if you use them
 3. `mdfw build`. If a function is undefined, a source that you left out has it:
    add it, or define a stand-in.
 
+A test needs a build that fails it. `--replace OLD.c=NEW.c` compiles `NEW.c` in the
+place of a source, named as in `mdfw.ini`. `NEW.c` stays where it is, and is often a few
+lines that change something and then include the original; the headers beside the
+original are found, and its `[variables]` still work. It is a build apart, in a folder of
+its own, and the usual one stays as it was. With no `-o`, it is in that folder too.
+
 With no firmware yet, copy `firmware` and `rom` from `examples/hello`, and its
 `[sources]` and `[compile]`. The 2600 program is `rom/hello.asm`. `rom/Makefile`
 assembles it, with DASM or the Atari 2600 toolkit's container, into the header
@@ -213,7 +231,8 @@ that `main.c` includes.
 
 `mdfw init` writes the keys of `mdfw.ini` with their explanation. It leaves out
 three: `build_dir` in `[firmware]` (`build/mdfw`), `ldflags` in `[compile]`, and
-`stella` in `[run]`, another Stella to run. With no `uuid`, a `uuid.txt` beside
+`stella` in `[run]`, another Stella to run. A section or a key that is not one of
+those gets a warning. With no `uuid`, a `uuid.txt` beside
 `mdfw.ini` is read. Besides:
 
 - **Headers** are looked for in your `shims`, then in the runtime's own (the Pico
@@ -254,10 +273,17 @@ These options are the runtime's:
 | `-O` | |
 | --- | --- |
 | `flash=FILE` | what the flash holds at power-on; `flash_save=1` also saves it there |
+| `flash.cut=N` | [cut the power](#the-power-cut) at flash write N |
 | `settings=0` | do not make Booster's settings |
 | `select=MS[+HOLD],...` | press SELECT at MS milliseconds from power-on, for HOLD (200); the same for `up=` and `down=`. `select=0+1000` holds it from power-on |
 | `contention=count` | count the writes to an address the board drives (`mdfw.contentions`), instead of ending the run at the first |
+| `time=0`, `time=1` | the board's work takes no time, or its declared time, whatever `mdfw.ini` says: see [Time](#time) |
+| `time.work=US`, `time.page=US`, `time.boot=US` | another duration than `mdfw.ini`'s, in the same units |
+| `time.slow=N` | the works, the page works and the flash take N times as long |
+| `channel.late=US` | the board hears each byte of the [command channel](#the-command-channel) that much later; `never`: not at all. With or without `[time]` |
 | `every_cycle=1` | wake a core that waits at every cycle, for a test: slow. The 6507 sees the same if the firmware's loops use the bus, a watcher, a FIFO, a lock, the command channel or `time_reached()` |
+
+An option that nothing reads, as a misspelt one, gets a warning when the run ends.
 
 Stella's saved states, time machine and format changes are off with a `.mdfw`:
 its program cannot go back, and it was told the format at power-on. Reloading
@@ -268,9 +294,57 @@ a board that ends the run leaves you in Stella's debugger, with the reason.
 
 The firmware's cores and the 6507 take turns, so a run repeats exactly. A core
 runs until it waits: in a sleep, a FIFO, a lock, or a loop that finds nothing
-new in the bus, the clock or a watcher. **It takes no emulated time**, so a run
-says whether the firmware does the right thing, and never whether it does it in
+new in the bus, the clock or a watcher. **It takes no emulated time** by itself, so
+a run says whether the firmware does the right thing, and not whether it does it in
 time. `runtime/turns.h` has the rules.
+
+With a `[time]` section in `mdfw.ini`, which `mdfw init` writes, the board's work
+takes the time that you declare, in microseconds:
+
+```ini
+[time]
+work = 330   ; what a core does at once, if it writes in the served ROM
+page = 80    ; core 1's page work
+boot = 8000  ; from a reboot to main()
+```
+
+**Take them from your board**: the longest that your firmware's own counters have
+recorded there. They are declared, never measured here, and those above are only a
+start.
+
+- **A work** is all that a core does between two waits, if it changes a byte that
+  the 6507 is served. What else it does in that turn, as a drawing after a copy, is
+  part of it; a turn that changes none of those bytes takes no time. What a
+  timer's callback changes is a work of its own, beside core 0's.
+- **The 6507 reads the old bytes until the work ends**, and then all the new ones.
+  The core does nothing else meanwhile, and the other one goes on.
+- **A page read half written ends the run** with status 12: the 6507 read two
+  different bytes of one work before its end. One byte alone may be read, as it is
+  old or new: a token that the program waits for. So if the work ends when only one
+  byte of the page has been read, just the picture shows it.
+- **A page work** takes its time whether it writes or not. The hotspots read
+  meanwhile are served late (`vcsromPageWork.late`), and a byte of the command
+  channel is lost.
+- **The boot** is what comes before `main()`. A sleep or a flash write in `main()`
+  before it serves is added to it. With Booster too, it is the app's.
+- **A cold console** reads its first byte 14.7 ms after the `main()` of a board that
+  takes 8 ms to boot. One that does not serve by then ends the run with status 12.
+- **The flash** takes what was measured on the board: 56.2 ms to erase a sector,
+  238 ms a block of 64 KB, and 0.5 ms to write 256 bytes. The core that asks waits.
+- **What it does not say.** A pass means that the 6507's side is right if the
+  board keeps to those times. The bytes of a work do not come one by one, a switch
+  of bank is always in time, and what the cores tell each other, a file, the radio,
+  DPC+'s display data and the bytes for the [bus stuffing](#bus-stuffing) take no
+  time. A clock read at the start and at the end of a work gives 0. If two things
+  come during a work, `every_cycle=1` may take them in the other order, unless
+  each comes through a watcher or the FIFO between the cores.
+- `mdfw.declared_time` in the report is 1 if the app's time was on, 2 if Booster's
+  was, 3 if both.
+
+To look for what is too slow, run with `time.slow=1.5`, `2` and more. To see what your
+program does when the board is late or silent, use `channel.late`.
+
+The rest is the same with time and without it:
 
 - A loop that finds nothing looks again up to 64 cycles later. The bus, a
   watcher, a FIFO, a lock, a byte of the command channel or the time
@@ -309,6 +383,27 @@ start on the board may take less, or more. A program that is still reading the
 cartridge runs wild, as it would there, and the report's `mdfw.dark_reads`, the
 6507's reads of a cartridge that served nothing, is not 0. The example leaves the cartridge first, and
 `examples/hello/mdfw-fails.ini` builds one that comes back too soon.
+
+### The power cut
+
+```sh
+tools/mdfw run ... -O flash=f.bin -O flash_save=1 -O flash.cut=12 app.mdfw   # status 13
+tools/mdfw run ... -O flash=f.bin -O settings=0 app.mdfw                     # the power is back
+```
+
+- **N counts** each sector erased and each page programmed since power-on, also inside one
+  call, through reboots and by both images. The one that it names **is not done**, nor what
+  comes after, and the run ends with status 13. The report's `board` says which it was
+  and its address. A run with no cut has the total in `mdfw.flash_writes`.
+- **The next run** is the power-on: it has the flash and the card as they were left, and
+  no more. Without `settings=0`, a settings sector left blank gets Booster's settings made. With
+  Booster, `mdfw.in_booster` says which image runs.
+- **A copy of an app** is not what the next run starts, as the app is the `.mdfw` that you
+  give. So look at `mdfw.slot` in the run that was cut: 0, nothing wrote the slot's first
+  sector; 1, there is an image's mark in it; 2, there is none, and the real board would
+  wait in BOOTSEL. An image with its mark may be incomplete all the same.
+- **It is a model:** a write is done or it is not. What a chip has after an erase that was
+  interrupted is not known from here.
 
 ### Booster and an app
 
@@ -554,6 +649,62 @@ report =
 - **Their counters** can go in the report too: `vcsromSuperchip.writes` and
   `.rejects`, and `vcsromDpc.reads`, `.writes`, `.ignored` and `.rejects`.
 
+### Code written ahead of the 6507
+
+A firmware can write the page that the 6507 runs, a part at a time: it asks to be
+told when the 6507 enters one part, and writes the next.
+
+```c
+int romemul_hotspotStart(uint32_t first);                    /* 4 addresses */
+int romemul_hotspotGroupStart(uint32_t first, uint32_t bits); /* 2^bits */
+```
+
+Each returns the state machine of `pio2` that watches those addresses, or -1: `first`
+is not a multiple of the group's size, `bits` is not 1 to 7, another size is in use,
+or none is left. The
+firmware reads them with `pio_sm_is_rx_fifo_empty(pio2, sm)` and
+`pio_sm_get(pio2, sm)`, and any other state machine ends the run with an error.
+
+- **One entry a stay**: the first address of the group that the 6507 reads or
+  writes, and no other until it has been out of it. An instruction there that
+  writes to the TIA goes out, so the next one is another entry.
+- **The FIFO keeps four**, and later ones are lost.
+- **There are four state machines**, all with groups of one size, and none is given
+  back. A bank-switching scheme uses one for each of its `groups`, 3F none, and DPC+
+  two more. UA and 0840 do not go with a watcher of your own.
+- **The writing takes no emulated time** without a [`[time]`](#time) section, so a
+  part that the board would write too late is in time here.
+
+### Bus stuffing
+
+The board can choose the byte that a register of the TIA gets: the 6507 writes `$FF`
+through the TIA's mirror, `$40`-`$7F`, and the board pulls low the lines where its
+own byte has a 0. The TIA gets the two bytes ANDed.
+
+```c
+bool romemul_stuffStart(void);  /* after romemul_start() */
+void romemul_stuffStream(const uint8_t *bytes, uint32_t count);
+void romemul_stuffWatch(bool enabled);
+uint32_t romemul_stuffLeft(void);       /* bytes not read yet */
+uint32_t romemul_stuffFifoLevel(void);  /* read, and not used */
+```
+
+The firmware needs `VCSROM_STUFF=1` in its `defines`, as on the board, and has no
+drive mask: without the one or with the other, `romemul_stuffStart()` ends the run
+with an error. It returns false beside a bank-switching scheme's watchers or your own.
+
+- **A byte for each stuffed write**, in order, from the next one on. After the last
+  one the TIA gets the 6507's own. A new stream starts at once, whatever was left.
+- **The bytes are read while it plays**, four ahead, so they have to stay as they are.
+- **The board cannot tell a read from a write**, nor see A8-A11: a read of
+  `$40`-`$7F` uses a byte too, and so does a `pha` at `$0140`-`$017F`.
+- **It looks at the first access outside the cartridge**, and not again until the
+  6507 has read the cartridge. Until then it keeps the lines low, over the RAM's
+  bytes too: code that stuffs runs from the cartridge.
+- **What a pass does not say.** On the board the 6507 and the cartridge drive the
+  same lines against each other, which some consoles may not stand. A run here says
+  nothing about that, nor about whether the byte is there in time.
+
 ### The command channel
 
 The 6507 sends the board a byte by reading an address of the command page, and
@@ -586,8 +737,8 @@ report =
 - **While core 1 is in a page work** it hears nothing. A stay that outlasts the
   work is taken when it ends.
 - **F0's loop** does not hear the channel, and the log says so.
-- **What a pass does not say.** The board's cores take time and its address lines
-  settle; here neither happens. So no stay is
+- **What a pass does not say.** The board's cores take time to hear a byte and its
+  address lines settle; here neither happens. So no stay is
   too short, and what the firmware measures of its own loops says nothing of the
   board's.
 

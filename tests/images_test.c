@@ -11,6 +11,7 @@
  *   images_test APP.mdfw BOOSTER.mdfw
  */
 #include <dlfcn.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,7 @@ static const emumd2600_plugin_t *s_plugin;
 static uint64_t s_cycle, s_served;
 static uint32_t s_contentions;
 static int s_ends;
+static char s_why[200];
 
 static void host_log(const char *line) {
   if (getenv("VERBOSE")) fprintf(stderr, "%s\n", line);
@@ -38,6 +40,7 @@ static void host_log(const char *line) {
 static void host_end_run(int code, const char *why) {
   fprintf(stderr, "the run ended: %d, %s\n", code, why);
   s_ends++;
+  snprintf(s_why, sizeof(s_why), "%s", why);
 }
 
 static const emumd2600_variable_t *find(const char *name) {
@@ -149,6 +152,7 @@ static void check_early_write(void) {
   while (!value("mdfw.in_booster")) bus(1, 0x80, 0);
   bus(1, 0x80, 0);
   CHECK(value("booster.s_found.data") == 5);
+  CHECK(value("mdfw.declared_time") == 0);
   s_plugin->power_off();
 }
 
@@ -187,9 +191,40 @@ static void check_watchdog(void) {
   }
 }
 
+/* Booster's image has a [time] section, and the app's has none: the time is each
+ * one's, but for the boot, which is the app's. */
+static void check_time(void) {
+  power_on("us=1000");
+  while (!value("mdfw.in_booster")) bus(1, 0x80, 0);
+  CHECK(value("mdfw.declared_time") == 2);
+  const uint64_t from = s_cycle;
+  while (!bus(1, 0x1000, 0).drive) {}
+  /* It has written a sector and a page of the flash before it serves. */
+  CHECK(s_cycle - from > 66900 && s_cycle - from < 67100);
+  while (bus(1, 0x1000, 0).drive) {}
+  unsigned dark = 1;
+  while (!bus(1, 0x1000, 0).drive) dark++;
+  CHECK(dark > 9400 && dark < 9520 && !value("mdfw.in_booster"));
+  s_plugin->power_off();
+  /* And so is the time that a cold console gives: here, none was declared. */
+  power_on("before=20000\nstay=1");
+  CHECK(!s_ends && value("mdfw.in_booster") && bus(1, 0x1000, 0).drive);
+  s_plugin->power_off();
+  /* With a flash that takes nothing it serves in time. */
+  power_on("time=1\ntime.slow=0.001\nbefore=1000\nstay=1");
+  CHECK(!s_ends && value("mdfw.in_booster") && bus(1, 0x1000, 0).drive);
+  s_plugin->power_off();
+  /* It serves, but reboots just before that read, which is 14.7 ms after the app
+   * began: the app's boot counts, 8 ms, and not Booster's 3. */
+  power_on("time=1\ntime.slow=0.001\nbefore=1000\nus=12000");
+  CHECK(s_ends && strstr(s_why, " 13643 us after"));
+  s_plugin->power_off();
+}
+
 int main(int argc, char **argv) {
-  if (argc != 3) {
-    fprintf(stderr, "usage: images_test APP.mdfw BOOSTER.mdfw\n");
+  const bool timed = argc == 4 && strcmp(argv[3], "timed") == 0;
+  if (argc != 3 && !timed) {
+    fprintf(stderr, "usage: images_test APP.mdfw BOOSTER.mdfw [timed]\n");
     return 2;
   }
   s_booster = argv[2];
@@ -204,6 +239,11 @@ int main(int argc, char **argv) {
     }
     s_plugin = entry();
     s_cycle = 0;
+    if (timed) {
+      check_time();
+      dlclose(lib);
+      continue;
+    }
     check_early_write(); /* before Booster has ever started */
     static const char *const from[] = {"main", "timer", "core1"};
     for (int i = 0; i < 3; i++) {

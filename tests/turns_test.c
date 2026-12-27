@@ -16,6 +16,7 @@
 #include "hardware/gpio.h"
 #include "hardware/structs/m33.h"
 #include "hardware/structs/sio.h"
+#include "hardware/pio.h"
 #include "hardware/watchdog.h"
 #include "pico/multicore.h"
 #include "pico/rand.h"
@@ -24,6 +25,13 @@
 #include "turns.h"
 
 extern bool romemul_start(const uint8_t *rom);
+extern int romemul_hotspotStart(uint32_t first);
+extern int romemul_hotspotGroupStart(uint32_t first, uint32_t bits);
+extern bool romemul_stuffStart(void);
+extern void romemul_stuffStream(const uint8_t *bytes, uint32_t count);
+extern void romemul_stuffWatch(bool enabled);
+extern uint32_t romemul_stuffLeft(void);
+extern uint32_t romemul_stuffFifoLevel(void);
 extern int romemul_watchStart(uint32_t addr);
 extern uint32_t romemul_watchTake(int watch);
 
@@ -73,6 +81,227 @@ static void check_follow(const char *options) {
   CHECK(s_nseen == 6);
   CHECK(s_seen[0] == 0xFFC && s_seen[1] == 0xFFD && s_seen[2] == 0 && s_seen[3] == 1 &&
         s_seen[4] == 2 && s_seen[5] == 3);
+  stop();
+}
+
+/* ---- A page written ahead of the 6507 ------------------------------------ */
+
+/* Two regions, each entered through a group of four addresses. When the 6507
+ * enters one, the other gets the next segment: here, its number in each byte. */
+#define REGION 0x400u
+#define SEGMENTS 9u
+static uint32_t s_entered[2 * SEGMENTS];
+static volatile unsigned s_segment, s_entries, s_no_more;
+
+static void fw_stream(void) {
+  serve();
+  const int sm[2] = {romemul_hotspotStart(0), romemul_hotspotStart(REGION)};
+  memset(s_rom, 0, REGION);
+  memset(s_rom + REGION, 1, REGION);
+  s_segment = 2;
+  s_no_more = romemul_hotspotGroupStart(0x800, 3) < 0 && /* another width */
+              romemul_hotspotGroupStart(0x800, 0) < 0 && romemul_hotspotGroupStart(0x800, 8) < 0 &&
+              romemul_hotspotStart(0x802) < 0 && romemul_hotspotStart(0x800) == 2 &&
+              romemul_hotspotStart(0xC00) == 3 && romemul_hotspotStart(0xE00) < 0;
+  for (;;) {
+    for (unsigned r = 0; r < 2; r++) {
+      if (pio_sm_is_rx_fifo_empty(pio2, (uint)sm[r])) continue;
+      s_entered[s_entries++] = pio_sm_get(pio2, (uint)sm[r]);
+      if (s_segment < SEGMENTS && s_segment % 2 != r) {
+        memset(s_rom + (1 - r) * REGION, (int)s_segment++, REGION);
+      }
+    }
+  }
+}
+
+static void check_stream(const char *options) {
+  s_entries = 0;
+  start(fw_stream, options);
+  CHECK(s_no_more);
+  for (unsigned seg = 0; seg < SEGMENTS; seg++) {
+    const uint16_t at = (uint16_t)(0x1000 + seg % 2 * REGION);
+    for (uint16_t i = seg % 4; i < REGION; i += 5) CHECK(console_read(at + i) == seg);
+    CHECK(s_entries == seg + 1 && s_entered[seg] == (at & 0xFFFu) + seg % 4);
+  }
+  /* A stay in the group is one entry, and with A12 low it is left. */
+  console_cycle(0x1402, 0, 0);
+  console_cycle(0x1403, 0, 0);
+  s_bus_cycle += 60;
+  console_cycle(0x1400, 0, 0);
+  CHECK(s_entries == SEGMENTS + 1 && s_entered[SEGMENTS] == 0x402);
+  console_cycle(0x0400, 0, 0);
+  CHECK(s_entries == SEGMENTS + 1);
+  console_cycle(0x1401, 0, 0);
+  CHECK(s_entries == SEGMENTS + 2 && s_entered[SEGMENTS + 1] == 0x401);
+  /* The next address is out of it, and with A12 low nothing is in it. */
+  console_cycle(0x1404, 0, 0);
+  console_cycle(0x0400, 0, 0);
+  CHECK(s_entries == SEGMENTS + 2);
+  console_cycle(0x1403, 0, 0);
+  CHECK(s_entries == SEGMENTS + 3 && s_entered[SEGMENTS + 2] == 0x403);
+  stop();
+}
+
+/* A FIFO has four; the fifth entry is lost. */
+static unsigned s_left;
+static void fw_full(void) {
+  serve();
+  const int sm = romemul_hotspotStart(REGION);
+  sleep_ms(1);
+  while (!pio_sm_is_rx_fifo_empty(pio2, (uint)sm)) {
+    s_entered[s_left++] = pio_sm_get(pio2, (uint)sm);
+  }
+}
+
+static void check_full(void) {
+  s_left = 0;
+  start(fw_full, "");
+  for (uint16_t i = 0; i < 6; i++) {
+    console_cycle((uint16_t)(0x1400 + i % 4), 0, 0);
+    console_cycle(0x1000, 0, 0);
+  }
+  console_until_us(2000);
+  CHECK(s_left == 4 && s_entered[0] == 0x400 && s_entered[3] == 0x403);
+  stop();
+}
+
+/* ---- Bus stuffing -------------------------------------------------------- */
+
+static uint8_t s_bytes[8]; /* s_left: what is left, and in the FIFO */
+static volatile unsigned s_order;
+static uint32_t s_ended_at;
+
+static void fw_stuff(void) {
+  s_no_more = !romemul_stuffStart(); /* not before the engine */
+  serve();
+  s_no_more = s_no_more && romemul_stuffStart() && !romemul_stuffStart() &&
+              romemul_hotspotStart(0) < 0 && !romemul_stuffLeft() && !romemul_stuffFifoLevel();
+  for (;;) {
+    tight_loop_contents();
+    const unsigned done = s_order;
+    s_order = 0;
+    if (done == 1) romemul_stuffStream(s_bytes, 6);
+    if (done == 2) romemul_stuffStream(s_bytes + 6, 2);
+    if (done == 3) romemul_stuffWatch(false);
+    if (done == 4) romemul_stuffWatch(true);
+    if (done == 6) { /* asking for both is no loop */
+      s_left = romemul_stuffLeft();
+      s_left = s_left * 10u + romemul_stuffFifoLevel();
+      romemul_stuffStream(s_bytes + 6, 2);
+    }
+    if (done == 5) {
+      romemul_stuffStream(s_bytes, 6);
+      while (romemul_stuffLeft()) tight_loop_contents();
+      s_ended_at = (uint32_t)mdfw_cycle();
+      while (romemul_stuffFifoLevel()) tight_loop_contents();
+      s_ended_at = (uint32_t)mdfw_cycle() - s_ended_at;
+    }
+  }
+}
+
+/* What the TIA gets of a byte that the 6507 writes. */
+static uint8_t store(uint16_t addr, uint8_t data) {
+  console_read(0x1000);
+  const emumd2600_answer_t a = console_cycle(addr, data, 1);
+  CHECK(!(a.data & a.drive)); /* it never drives a one */
+  return data & (a.data | (uint8_t)~a.drive);
+}
+static uint8_t low(uint16_t addr) { return console_cycle(addr, 0xFF, 0).drive; }
+/* The firmware does it at the end of the next cycle. */
+static void soon(unsigned n) {
+  s_order = n;
+  mdfw_wake_idle();
+}
+static void order(unsigned n) {
+  soon(n);
+  console_read(0x1000);
+}
+
+static void check_stuff(const char *options) {
+  static const uint8_t bytes[8] = {0x00, 0xA5, 0x5A, 0x0F, 0xF0, 0x81, 0x3C, 0xC3};
+  memcpy(s_bytes, bytes, sizeof(bytes));
+  s_order = 0;
+  start(fw_stuff, options);
+  CHECK(s_no_more);
+  CHECK(store(0x5B, 0xFF) == 0xFF); /* an empty stream */
+  order(1);
+  s_bytes[3] = 0; /* read ahead; the fifth byte is not */
+  s_bytes[4] = 0x77;
+  CHECK(store(0x40, 0xFF) == 0x00 && store(0x7F, 0xFF) == 0xA5);
+  CHECK((uint8_t)(gpio_get_all64() >> 32) == 0xA5); /* and so do the pins */
+  /* Another register, the RAM, the cartridge, and A8-A11, which it does not see. */
+  CHECK(store(0x1B, 0xFF) == 0xFF && store(0x80, 0xFF) == 0xFF && store(0xC0, 0xFF) == 0xFF);
+  CHECK(console_read(0x1040) == s_rom[0x40]);
+  CHECK(store(0x0F5B, 0xF0) == 0x50); /* a zero of the 6507's stays */
+  CHECK(store(0x5B, 0xFF) == 0x0F && store(0x5B, 0xFF) == 0x77 && store(0x5B, 0xFF) == 0x81);
+  CHECK(store(0x5B, 0xFF) == 0xFF); /* past the end */
+  /* From the next one on, whatever was left; a read takes one too. */
+  order(1);
+  CHECK(store(0x5B, 0xFF) == 0x00);
+  order(2);
+  console_read(0x1000);
+  const emumd2600_answer_t read = console_cycle(0x4C, 0xFF, 0);
+  CHECK(read.data == 0 && read.drive == 0xC3);
+  /* Held until the cartridge is read; only the first cycle out of it counts. */
+  CHECK(console_cycle(0x80, 0xFF, 0).drive == 0xC3 && console_cycle(0x5B, 0xFF, 1).drive == 0xC3);
+  CHECK(console_read(0x1001) == s_rom[1]);
+  CHECK(console_cycle(0x80, 0xFF, 0).drive == 0 && console_cycle(0x5B, 0xFF, 1).drive == 0);
+  CHECK(store(0x5B, 0xFF) == 0xC3);
+  /* The watcher off, and on: it goes on from where it was. */
+  order(1);
+  order(3);
+  CHECK(store(0x5B, 0xFF) == 0xFF);
+  order(4);
+  CHECK(store(0x5B, 0xFF) == 0x00);
+  order(1);
+  order(3); /* off with A12 high, it looks as soon as it is on */
+  soon(4);
+  CHECK(low(0x80) == 0 && low(0x5B) == 0xFF);
+  console_read(0x1000);
+  soon(3); /* off once it has looked, it waits for A12 high first */
+  CHECK(low(0x80) == 0);
+  console_read(0x1000);
+  soon(4);
+  CHECK(low(0x80) == 0 && low(0x5B) == 0);
+  console_read(0x1000);
+  soon(3);
+  CHECK(low(0x80) == 0);
+  order(4); /* and here it has it at once */
+  CHECK(low(0x5B) == 0x5A);
+  /* What it holds stays, with the watcher off or another stream. */
+  soon(3);
+  CHECK(low(0x80) == 0x5A);
+  soon(2);
+  CHECK(low(0x80) == 0x5A && low(0x80) == 0x5A);
+  order(4);
+  CHECK(store(0x5B, 0xFF) == 0x3C && store(0x5B, 0xFF) == 0xC3);
+  /* A stream that comes after the look is for the next one. */
+  console_read(0x1000);
+  soon(1);
+  CHECK(low(0x5B) == 0 && low(0x5B) == 0);
+  order(6);
+  CHECK(s_left == 24 && store(0x5B, 0xFF) == 0x3C && store(0x5B, 0xFF) == 0xC3);
+  /* A loop that waits for the end of the stream: the FIFO has the last four. */
+  order(5);
+  for (unsigned i = 0; i < 6; i++) store(0x5B, 0xFF);
+  console_read(0x1000);
+  CHECK(s_ended_at == 8);
+  CHECK(!s_end_code);
+  stop();
+}
+
+/* Not beside a hotspot's watcher; what it took stays taken. */
+static void fw_stuff_late(void) {
+  serve();
+  s_no_more = romemul_hotspotStart(0) == 0 && !romemul_stuffStart() && !romemul_stuffStart() &&
+              romemul_hotspotStart(REGION) == 2;
+  romemul_stuffStream(s_bytes, 6);
+  romemul_stuffWatch(true);
+}
+static void check_stuff_late(void) {
+  s_no_more = false;
+  start(fw_stuff_late, "");
+  CHECK(s_no_more && store(0x5B, 0xFF) == 0xFF);
   stop();
 }
 
@@ -796,6 +1025,12 @@ int main(int argc, char **argv) {
   check_follow("every_cycle=1");
   check_loop("", false);
   check_loop("every_cycle=1", true);
+  check_stream("");
+  check_stream("every_cycle=1");
+  check_full();
+  check_stuff("");
+  check_stuff("every_cycle=1");
+  check_stuff_late();
   check_wake_idle();
   check_clock();
   check_waits();

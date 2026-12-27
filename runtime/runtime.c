@@ -15,6 +15,7 @@
 #include <setjmp.h>
 #include <stdarg.h>
 
+#include "durations.h"
 #include "engine.h"
 #include "image.h"
 #include "mdfw.h"
@@ -112,18 +113,18 @@ static void end_run(int code, const char *why) {
   if (s_host && s_host->end_run) s_host->end_run(code, why);
 }
 
-static void fault_v(const char *what, const char *fmt, va_list ap) {
+static void fault_v(int code, const char *what, const char *fmt, va_list ap) {
   char why[500];
   const int n = snprintf(why, sizeof(why), "%s", what);
   vsnprintf(why + n, sizeof(why) - (size_t)n, fmt, ap);
   mdfw_log("%s", why);
-  end_run(EMUMD2600_END_FAULT, why);
+  end_run(code, why);
 }
 
 void mdfw_runtime_fault(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  fault_v("", fmt, ap);
+  fault_v(EMUMD2600_END_FAULT, "", fmt, ap);
   va_end(ap);
 }
 
@@ -142,7 +143,17 @@ static __attribute__((noreturn)) void leave(void) {
 void panic(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
-  fault_v("panic: ", fmt, ap);
+  fault_v(EMUMD2600_END_FAULT, "panic: ", fmt, ap);
+  va_end(ap);
+  leave();
+}
+
+static bool s_power_gone; /* shutdown() is not called */
+void mdfw_runtime_power_cut(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  s_power_gone = true;
+  fault_v(EMUMD2600_END_POWER_CUT, "the power was cut ", fmt, ap);
   va_end(ap);
   leave();
 }
@@ -172,15 +183,17 @@ const char *mdfw_option(const char *key) {
    * line, or separated by semicolons, so either ends one. */
   const char *found = NULL;
   size_t found_len = 0;
-  while (*p) {
+  for (uint64_t one = 1; *p; one <<= 1) {
     const size_t len = strcspn(p, "\n;");
     const char *eol = p[len] ? p + len : NULL;
     if (len > klen && p[klen] == '=' && strncmp(p, key, klen) == 0) {
       found = p + klen + 1;
       found_len = len - klen - 1;
+      mdfw_board->options_read |= one;
     } else if (len == klen && strncmp(p, key, klen) == 0) {
       found = "1";
       found_len = 1;
+      mdfw_board->options_read |= one;
     }
     p += len + (eol ? 1 : 0);
   }
@@ -189,6 +202,22 @@ const char *mdfw_option(const char *key) {
   memcpy(value, found, found_len);
   value[found_len] = 0;
   return value;
+}
+
+/* Neither image asked for it: misspelt, or for something that did not happen.
+ * Once, with the library's end, as a power-off may not be the run's. The host
+ * is no longer there. */
+__attribute__((destructor)) static void unread_options(void) {
+  if (mdfw_board != &s_board) return; /* the app's says it for both */
+  const char *p = s_options;
+  for (int i = 0; *p && i < 64; i++) {
+    const size_t len = strcspn(p, "\n;");
+    if (len && !(s_board.options_read >> i & 1u)) {
+      fprintf(stderr, "%s: warning: nothing read the option %.*s\n",
+              mdfw_app.name ? mdfw_app.name : "MD", (int)len, p);
+    }
+    p += len + (p[len] ? 1 : 0);
+  }
 }
 
 int mdfw_option_int(const char *key, int def) {
@@ -246,6 +275,7 @@ static void background(void) {
   }
   mdfw_runtime_async_turn();
   if (mdfw_app.main && mdfw_app.poll && s_started) mdfw_app.poll();
+  mdfw_time_interrupted();
   if (mdfw_cycle() % PACE_CYCLES == 0) mdfw_runtime_wifi_pace(mdfw_time_us());
 }
 
@@ -263,7 +293,7 @@ static void boot(const emumd2600_host_t *host, start_t start) {
   while (n > 1 && s_sd_root[n - 1] == '/') s_sd_root[--n] = 0;
 
   /* What a test built as one program still holds from its last run. */
-  s_ended = s_reboot_pending = s_change = s_started = false;
+  s_power_gone = s_ended = s_reboot_pending = s_change = s_started = false;
   if (cold) mdfw_board->reboot_at = MDFW_NEVER; /* a watchdog counts on in the other image */
   s_init_rc = 0;
   const char *contention = mdfw_option("contention");
@@ -274,6 +304,7 @@ static void boot(const emumd2600_host_t *host, start_t start) {
   if (start != REBOOT) mdfw_runtime_ram_noise(host->seed + mdfw_board->changes);
   if (mdfw_runtime_ram_incomplete()) mdfw_runtime_fault("the firmware's variables could not all be saved");
   mdfw_engine_reset();
+  mdfw_time_power_on(cold);
   mdfw_runtime_pins_power_on(cold);
   mdfw_runtime_watchdog_power_on(cold);
   mdfw_runtime_flash_power_on();
@@ -284,7 +315,8 @@ static void boot(const emumd2600_host_t *host, start_t start) {
 
 static void shut_down(void) {
   if (!s_on) return;
-  if (mdfw_app.shutdown) mdfw_app.shutdown();
+  if (!s_can_leave) mdfw_runtime_flash_no_cut();
+  if (mdfw_app.shutdown && !s_power_gone) mdfw_app.shutdown();
   log_end();
   s_on = false;
   mdfw_core_stop(0);
@@ -294,20 +326,18 @@ static void shut_down(void) {
   mdfw_runtime_timers_reset();
   mdfw_runtime_fatfs_reset();
   mdfw_runtime_flash_power_off();
+  mdfw_time_reset();
 }
 
-/* From the board letting the bus go to its serving again: the model's one
- * value, whatever starts. 6.4 and 8.0 ms were measured on the bench, and a
- * start may take longer. The firmware's own start takes no time here, so all of
- * it is before that. */
-#define REBOOT_US 8000u
-
-/* The board stops, and lets the bus and its pins go. */
+/* The board stops, and lets the bus and its pins go. It serves again after
+ * 8 ms, whatever starts, unless mdfw.ini says another time: 6.4 and 8.0 ms were
+ * measured on the bench, and a start may take longer. The firmware's own start
+ * takes no time here, so all of it is before that. */
 static void reboot_now(void) {
   mdfw_board->reboot_at = MDFW_NEVER;
   s_reboot_pending = true;
   mdfw_runtime_watchdog_fired(mdfw_board->reboot_delay != 0);
-  s_boot_at = mdfw_cycle() + (uint64_t)mdfw_clock_hz() * REBOOT_US / 1000000u;
+  s_boot_at = mdfw_cycle() + mdfw_board->boot;
   mdfw_engine_reset();
   mdfw_runtime_pins_reset();
 }
@@ -347,20 +377,22 @@ static void reboot_if_asked(void) {
 /* ------------------------------------------------------------------ */
 
 /* The board has the console's power before the 6507 reads its first byte:
- * it runs alone until it serves, or for this long. */
+ * it runs alone until it serves, or for this long. With a [time] section, until
+ * a cold console reads it, and it has to serve by then. */
 #define ALONE_SECONDS 2u
 
 static bool image_alone(int *rc) {
   s_can_leave = true;
   (void)_setjmp(s_leave); /* a callback's reboot comes back here, and goes on */
   if (!s_ended) {
-    const uint64_t limit = (uint64_t)mdfw_clock_hz() * ALONE_SECONDS;
+    const bool timed = mdfw_board->console_at != MDFW_NEVER;
+    const uint64_t limit = timed ? mdfw_board->console_at : (uint64_t)mdfw_clock_hz() * ALONE_SECONDS;
     for (;;) {
       reboot_if_asked();
       mdfw_turns_run();
       if (s_change) break;
       const bool again = s_reboot_pending && !s_ended;
-      if (!again && (s_ended || s_init_rc != 0 || mdfw_engine_live())) break;
+      if (!again && (s_ended || s_init_rc != 0 || (mdfw_engine_live() && !timed))) break;
       uint64_t next = again ? s_boot_at : mdfw_turns_next();
       if (!again && next > mdfw_board->reboot_at) next = mdfw_board->reboot_at;
       const uint64_t step = (mdfw_cycle() / BACKGROUND_CYCLES + 1u) * BACKGROUND_CYCLES;
@@ -368,6 +400,10 @@ static bool image_alone(int *rc) {
       mdfw_turns_set_cycle(next < limit ? next : limit);
       if (next >= limit) break;
       background();
+    }
+    if (timed && !s_change && !s_ended && s_init_rc == 0 && (!mdfw_engine_live() || !limit)) {
+      mdfw_runtime_fault("the board does not serve yet when a cold console reads its first byte, "
+                         "%u us after main() began", (unsigned)mdfw_time_us());
     }
   }
   s_can_leave = false;
@@ -395,7 +431,8 @@ static emumd2600_answer_t s_answer MDFW_KEEP;
 /* The cycle's answer, and what the pins have with it. */
 static void answer(const emumd2600_cycle_t *c) {
   s_answer = mdfw_engine_answer();
-  const uint8_t drive = c->write ? 0 : s_answer.drive;
+  /* In a write to the cartridge, the 6507's; in a stuffed one, what it leaves. */
+  const uint8_t drive = c->write && c->addr >= 0x1000 ? 0 : s_answer.drive;
   mdfw_engine_set_data((s_answer.data & drive) | (c->data & (uint8_t)~drive));
 }
 
@@ -423,6 +460,7 @@ static bool cycles_until(const emumd2600_cycle_t *c) {
     background();
   }
   if (c->write && c->addr >= 0x1000 && s_answer.drive) contention(c->addr);
+  if (!c->write && c->addr >= 0x1000) mdfw_time_taken(c->addr);
   hash(c->cycle << 29 ^ (uint64_t)c->addr << 16 ^ (uint64_t)s_answer.data << 8 ^ s_answer.drive);
   return true;
 }
@@ -498,6 +536,9 @@ static const emumd2600_variable_t *all_variables(void) {
       {"mdfw.contentions", &s_board.contentions, sizeof(s_board.contentions)},
       {"mdfw.served", &s_board.served, sizeof(s_board.served)},
       {"mdfw.dark_reads", &s_board.dark_reads, sizeof(s_board.dark_reads)},
+      {"mdfw.declared_time", &s_board.declared_time, sizeof(s_board.declared_time)},
+      {"mdfw.flash_writes", &s_board.flash_writes, sizeof(s_board.flash_writes)},
+      {"mdfw.slot", &s_board.slot, sizeof(s_board.slot)},
       {"mdfw.emul_led", &s_board.leds[0].on, sizeof(s_board.leds[0].on)},
       {"mdfw.emul_led_changes", &s_board.leds[0].changes, sizeof(s_board.leds[0].changes)},
       {"mdfw.vol_led", &s_board.leds[1].on, sizeof(s_board.leds[1].on)},
@@ -579,6 +620,8 @@ static int plugin_power_on(const emumd2600_host_t *host, uint64_t cycle) {
   if (!host || host->abi != EMUMD2600_PLUGIN_ABI) return -1;
   s_board.contentions = s_board.served = 0;
   s_board.dark_reads = s_board.changes = 0;
+  s_board.declared_time = 0;
+  s_board.flash_writes = 0;
   boot(host, COLD);
   const char *path = mdfw_option("booster");
   if (path && *path) {

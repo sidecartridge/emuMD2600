@@ -97,9 +97,10 @@ static bool booster_wanted(void) {
   gpio_init(SELECT_GPIO);
   gpio_pull_down(SELECT_GPIO);
   sleep_us(10);
-  if (gpio_get(SELECT_GPIO)) return true;
+  /* Cleared with SELECT held too, or the next launch would go to Booster. */
   const bool asked = watchdog_hw->scratch[TO_BOOSTER_SCRATCH] == TO_BOOSTER;
   watchdog_hw->scratch[TO_BOOSTER_SCRATCH] = 0;
+  if (gpio_get(SELECT_GPIO)) return true;
   const char *app = settings_get("BOOT_FEATURE");
   return asked || !app || strcmp(app, APP_UUID) != 0;
 }
