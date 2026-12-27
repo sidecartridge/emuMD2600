@@ -51,7 +51,8 @@ static bool s_on;
 static uint32_t s_work_us, s_page_us, s_boot_us;
 static double s_slow;
 
-/* What is served: the first program, the banks, and those of other starts. */
+/* What is served: the first program, the banks, and those of other starts. No
+ * two have a byte in common. */
 #define TABLES 4
 typedef struct {
   const RomemulEntry *at; /* the firmware's own; NULL: none */
@@ -59,13 +60,14 @@ typedef struct {
   RomemulEntry *seen;  /* what was there after the last turn */
   RomemulEntry *shown; /* what the 6507 reads */
   uint8_t *flying;     /* the last work that writes it, plus 1; 0: it has landed */
+  uint32_t *landed;    /* the number of the last work that did */
 } table_t;
 static table_t s_table[TABLES];
 static unsigned s_next_table;
 
 /* A work until its end. A core has one at a time, but a timer's callbacks have
  * theirs beside it. */
-#define FLIGHTS 64
+#define FLIGHTS 255 /* table_t.flying has one in a byte */
 typedef struct {
   const RomemulEntry *at;
   RomemulEntry entry;
@@ -74,15 +76,17 @@ typedef struct {
   write_t *writes;
   size_t count, room; /* count 0: free */
   int core;
+  uint32_t number; /* in the order that they began */
   uint64_t start, end;
   const RomemulEntry *read; /* the first one that the 6507 read in flight */
   uint16_t read_addr;
 } flight_t;
 static flight_t s_flight[FLIGHTS];
+static uint32_t s_works;     /* the last one's number */
+static uint64_t s_first_end; /* none lands before */
 
-/* The last entry asked for, if it was in flight then, and whose it was. */
+/* The entry that the 6507 reads in this cycle, if it is in flight. */
 static const RomemulEntry *s_asked;
-static flight_t *s_asked_flight;
 
 /* A whole number, or with a point if `point`; what else is there ends the run. */
 static double option(const char *key, double def, bool point) {
@@ -132,6 +136,7 @@ static void forget(table_t *t) {
   free(t->seen);
   free(t->shown);
   free(t->flying);
+  free(t->landed);
   *t = (table_t){0};
 }
 
@@ -142,6 +147,8 @@ void mdfw_time_reset(void) {
     s_flight[i] = (flight_t){0};
   }
   s_next_table = 0;
+  s_works = 0;
+  s_first_end = MDFW_NEVER;
   s_asked = NULL;
 }
 
@@ -153,26 +160,59 @@ static table_t *table_of(const RomemulEntry *at) {
   return NULL;
 }
 
-void mdfw_time_serve(const void *entries, size_t count) {
+/* The new table has some of its entries, the first ones or the last: the rest may
+ * be served still. */
+static void keep_rest(table_t *t, size_t gone, bool first) {
+  t->count -= gone;
+  if (!t->count) {
+    forget(t);
+  } else if (first) {
+    t->at += gone;
+    memmove(t->seen, t->seen + gone, t->count * sizeof(*t->seen));
+    memmove(t->shown, t->shown + gone, t->count * sizeof(*t->shown));
+    memmove(t->flying, t->flying + gone, t->count);
+    memmove(t->landed, t->landed + gone, t->count * sizeof(*t->landed));
+  }
+}
+
+static void land_now(table_t *t, size_t i) {
+  t->seen[i] = t->shown[i] = t->at[i];
+  t->flying[i] = 0;
+  t->landed[i] = s_works;
+}
+
+void mdfw_time_serve(const void *entries, size_t count, bool dark) {
   if (!s_on) return;
   const RomemulEntry *at = entries;
+  table_t *in = table_of(at);
+  if (in && at + count <= in->at + in->count) {
+    for (size_t i = (size_t)(at - in->at); dark && i < (size_t)(at - in->at) + count; i++) {
+      if (in->seen[i] != in->at[i]) land_now(in, i);
+    }
+    return;
+  }
   const size_t bytes = count * sizeof(*at);
   table_t new = {.at = at, .count = count, .seen = malloc(bytes), .shown = malloc(bytes),
-                 .flying = calloc(count, 1)};
-  if (!new.seen || !new.shown || !new.flying) panic("no memory for what is served");
+                 .flying = calloc(count, 1), .landed = malloc(count * sizeof(*new.landed))};
+  if (!new.seen || !new.shown || !new.flying || !new.landed) panic("no memory for what is served");
   memcpy(new.seen, at, bytes);
   memcpy(new.shown, at, bytes);
+  for (size_t i = 0; i < count; i++) new.landed[i] = s_works;
   /* What was served before goes on as it was, with what is in flight there. */
   for (int n = 0; n < TABLES; n++) {
     table_t *t = &s_table[n];
+    size_t common = 0;
     for (size_t i = 0; i < t->count; i++) {
       if (&t->at[i] < at || &t->at[i] >= at + count) continue;
+      common++;
+      if (dark && t->seen[i] != t->at[i]) land_now(t, i);
       const size_t to = (size_t)(&t->at[i] - at);
       new.seen[to] = t->seen[i];
       new.shown[to] = t->shown[i];
       new.flying[to] = t->flying[i];
+      new.landed[to] = t->landed[i];
     }
-    if (t->at && t->at >= at && t->at + t->count <= at + count) forget(t);
+    if (common) keep_rest(t, common, t->at >= at);
   }
   unsigned free_one = 0;
   while (free_one < TABLES && s_table[free_one].at) free_one++;
@@ -181,39 +221,46 @@ void mdfw_time_serve(const void *entries, size_t count) {
   s_table[free_one] = new;
 }
 
+void mdfw_time_unasked(void) { s_asked = NULL; }
+
 uint32_t mdfw_time_entry(const void *entry) {
   const RomemulEntry *at = entry;
   const table_t *t = table_of(at);
-  s_asked = NULL;
   if (!t) return *at;
   const size_t i = (size_t)(at - t->at);
-  if (t->flying[i]) {
-    s_asked = at;
-    s_asked_flight = &s_flight[t->flying[i] - 1];
-  }
+  if (t->flying[i]) s_asked = at;
   return t->shown[i];
 }
 
 void mdfw_time_landed(const void *entry) {
   const RomemulEntry *at = entry;
   table_t *t = s_on ? table_of(at) : NULL;
-  if (!t) return;
-  const size_t i = (size_t)(at - t->at);
-  t->seen[i] = t->shown[i] = *at;
-  t->flying[i] = 0;
+  if (t) land_now(t, (size_t)(at - t->at));
+}
+
+/* It would still land there. */
+static bool writes(const flight_t *f, const RomemulEntry *at) {
+  const table_t *t = table_of(at);
+  if (!t || f->number <= t->landed[at - t->at]) return false;
+  for (size_t w = 0; w < f->count; w++) {
+    if (f->writes[w].at == at) return true;
+  }
+  return false;
 }
 
 void mdfw_time_taken(uint16_t addr) {
-  if (!s_asked) return;
-  flight_t *f = s_asked_flight;
-  if (!f->read) {
-    f->read = s_asked;
-    f->read_addr = addr;
-  } else if (f->read != s_asked) {
+  for (flight_t *f = s_flight; s_asked && f < s_flight + FLIGHTS; f++) {
+    if (!f->count || f->read == s_asked || !writes(f, s_asked)) continue;
+    if (!f->read) {
+      f->read = s_asked;
+      f->read_addr = addr;
+      continue;
+    }
     mdfw_runtime_fault("the 6507 read $%04X and $%04X while core %d was writing them: a work of "
                        "%zu bytes that began %u us before",
                        0xE000u | f->read_addr, 0xE000u | addr, f->core, f->count,
                        (unsigned)((mdfw_cycle() - f->start) * 1000000u / mdfw_clock_hz()));
+    break;
   }
   s_asked = NULL;
 }
@@ -228,8 +275,9 @@ static void land(flight_t *f) {
     table_t *t = table_of(f->writes[w].at);
     if (!t) continue;
     const size_t i = (size_t)(f->writes[w].at - t->at);
-    if (!t->flying[i]) continue; /* written since by a work that was shorter, or the board's loop */
+    if (f->number <= t->landed[i]) continue; /* a later work was shorter, or the board's loop wrote it */
     t->shown[i] = f->writes[w].entry;
+    t->landed[i] = f->number;
     if (t->flying[i] == mine) t->flying[i] = 0;
   }
   f->count = 0;
@@ -237,8 +285,11 @@ static void land(flight_t *f) {
 }
 
 void mdfw_time_land(void) {
-  for (int i = 0; i < FLIGHTS; i++) {
-    if (s_flight[i].count && s_flight[i].end <= mdfw_cycle()) land(&s_flight[i]);
+  if (mdfw_cycle() < s_first_end) return;
+  s_first_end = MDFW_NEVER;
+  for (flight_t *f = s_flight; f < s_flight + FLIGHTS; f++) {
+    if (f->count && f->end <= mdfw_cycle()) land(f);
+    if (f->count && f->end < s_first_end) s_first_end = f->end;
   }
 }
 
@@ -272,7 +323,10 @@ static bool look(int core, uint32_t us) {
   f->core = core;
   f->start = mdfw_cycle();
   f->end = f->start + cycles(us * s_slow);
-  return f->count != 0;
+  if (!f->count) return false;
+  f->number = ++s_works;
+  if (f->end < s_first_end) s_first_end = f->end;
+  return true;
 }
 
 void mdfw_time_worked(int core) {
@@ -298,6 +352,10 @@ void mdfw_time_page(void) {
   mdfw_wait(NULL, NULL, mdfw_cycle() + cycles(s_page_us * s_slow));
 }
 
+void mdfw_time_settle(void) {
+  if (s_on && mdfw_turn_self() != MDFW_CONSOLE) mdfw_yield();
+}
+
 void mdfw_time_flash(uint32_t offset, size_t erased, size_t programmed) {
   if (!s_on) return;
   uint64_t us = (uint64_t)programmed / FLASH_PAGE_SIZE * PROGRAM_PAGE_US;
@@ -312,6 +370,7 @@ void mdfw_time_flash(uint32_t offset, size_t erased, size_t programmed) {
   if (core == MDFW_CONSOLE) { /* a timer's callback: it is core 0's time */
     mdfw_core_busy(0, cycles((double)us * s_slow));
   } else {
+    mdfw_time_settle();
     mdfw_wait(NULL, NULL, mdfw_cycle() + cycles((double)us * s_slow));
   }
 }

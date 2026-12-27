@@ -53,7 +53,8 @@ typedef struct {
   uint64_t busy;     /* and not before this one */
   uint64_t asked;    /* the earliest time it asked about in this turn */
   uint64_t polled;   /* sources polled in this turn, a bit each */
-  uint64_t watching; /* and while it waits: the ones that wake it */
+  uint64_t sources;  /* and those that it took something from too */
+  uint64_t watching; /* while it waits: the ones that wake it */
   bool idle;         /* it waits in a loop that found nothing */
   unsigned clock_reads, spins;
 } core_t;
@@ -114,7 +115,7 @@ static void park(core_t *c) {
   give(c->from);
   while (s_turn != s_self) pthread_cond_wait(&s_given[s_self], &s_lock);
   pthread_mutex_unlock(&s_lock);
-  c->polled = c->watching = 0;
+  c->polled = c->sources = c->watching = 0;
   c->clock_reads = c->spins = 0;
   c->asked = MDFW_NEVER;
   if (c->stopping) pthread_exit(NULL);
@@ -277,6 +278,11 @@ bool mdfw_wait(bool (*ready)(void *), void *arg, uint64_t until) {
   return ready && ready(arg);
 }
 
+void mdfw_yield(void) {
+  s_core[s_self].until = mdfw_board->cycle;
+  park(&s_core[s_self]);
+}
+
 void mdfw_wait_forever(void) {
   for (;;) mdfw_wait(NULL, NULL, MDFW_NEVER);
 }
@@ -284,7 +290,7 @@ void mdfw_wait_forever(void) {
 static void idle_wait(core_t *c, uint64_t cycles) {
   uint64_t until = mdfw_board->cycle + (s_every_cycle ? 1u : cycles);
   if (c->asked < until) until = c->asked;
-  c->watching = c->polled;
+  c->watching = c->sources;
   c->idle = true;
   mdfw_wait(NULL, NULL, until > mdfw_board->cycle ? until : mdfw_board->cycle + 1u);
   c->idle = false;
@@ -305,6 +311,7 @@ bool mdfw_idle(unsigned source) {
   core_t *c = &s_core[s_self];
   const uint64_t bit = 1ull << source;
   c->clock_reads = 0;
+  c->sources |= bit;
   if (!(c->polled & bit)) {
     c->polled |= bit;
     return false;
@@ -313,8 +320,10 @@ bool mdfw_idle(unsigned source) {
   return true;
 }
 
-void mdfw_found(void) {
-  if (s_self == MDFW_CONSOLE || !mdfw_time_on()) return;
+void mdfw_found(unsigned source) {
+  if (s_self == MDFW_CONSOLE) return;
+  s_core[s_self].sources |= 1ull << source;
+  if (!mdfw_time_on()) return;
   s_core[s_self].polled = 0;
   s_core[s_self].clock_reads = 0;
 }
@@ -372,8 +381,7 @@ void mdfw_lock(mdfw_lock_t *lock) {
   if (!lock->owner && s_self != MDFW_CONSOLE) {
     const core_t *other = &s_core[s_self ^ 1];
     if (other->live && other->ready == is_free && other->arg == lock) {
-      s_core[s_self].until = mdfw_board->cycle; /* after it, in this cycle */
-      park(&s_core[s_self]);
+      mdfw_yield(); /* after it, in this cycle */
     }
   }
   while (!mdfw_trylock(lock)) mdfw_wait(is_free, lock, MDFW_NEVER);

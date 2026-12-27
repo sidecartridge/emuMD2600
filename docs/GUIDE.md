@@ -317,7 +317,8 @@ start.
   part of it; a turn that changes none of those bytes takes no time. What a
   timer's callback changes is a work of its own, beside core 0's.
 - **The 6507 reads the old bytes until the work ends**, and then all the new ones.
-  The core does nothing else meanwhile, and the other one goes on.
+  The core does nothing else meanwhile, and the other one goes on. A sleep, a
+  flash write or a wait with a time limit that follows begins after it.
 - **A page read half written ends the run** with status 12: the 6507 read two
   different bytes of one work before its end. One byte alone may be read, as it is
   old or new: a token that the program waits for. So if the work ends when only one
@@ -337,7 +338,8 @@ start.
   DPC+'s display data and the bytes for the [bus stuffing](#bus-stuffing) take no
   time. A clock read at the start and at the end of a work gives 0. If two things
   come during a work, `every_cycle=1` may take them in the other order, unless
-  each comes through a watcher or the FIFO between the cores.
+  they and what began the work come through a watcher or the FIFO between the cores,
+  each looked at once in a round of the loop.
 - `mdfw.declared_time` in the report is 1 if the app's time was on, 2 if Booster's
   was, 3 if both.
 
@@ -349,7 +351,8 @@ The rest is the same with time and without it:
 - A loop that finds nothing looks again up to 64 cycles later. The bus, a
   watcher, a FIFO, a lock, a byte of the command channel or the time
   `time_reached()` asks about wakes it at once; a plain variable that the other core changes, or the clock read as a
-  number, does not.
+  number, does not. Look at each once in a round: a loop that asks one twice may
+  wait before it gets to what came to another.
 - A loop on a plain variable needs `tight_loop_contents()` in it; without it the
   run ends after 10 seconds.
 - The bus engine is a model of `romemul.h`'s functions (`runtime/engine.c`).
@@ -396,7 +399,8 @@ tools/mdfw run ... -O flash=f.bin -O settings=0 app.mdfw                     # t
   comes after, and the run ends with status 13. The report's `board` says which it was
   and its address. A run with no cut has the total in `mdfw.flash_writes`.
 - **The next run** is the power-on: it has the flash and the card as they were left, and
-  no more. Without `settings=0`, a settings sector left blank gets Booster's settings made. With
+  no more. A file of the card is as long as at its last `f_sync()` or `f_close()`:
+  so it is after a reboot and a jump between Booster and the app, too. Without `settings=0`, a settings sector left blank gets Booster's settings made. With
   Booster, `mdfw.in_booster` says which image runs.
 - **A copy of an app** is not what the next run starts, as the app is the `.mdfw` that you
   give. So look at `mdfw.slot` in the run that was cut: 0, nothing wrote the slot's first

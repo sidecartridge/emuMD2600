@@ -8,6 +8,7 @@
  *              board ID and random numbers.
  */
 
+#include "durations.h"
 #include "engine.h"
 #include "hardware/clocks.h"
 #include "hardware/structs/m33.h"
@@ -77,13 +78,19 @@ mdfw_sio_hw_t *mdfw_sio_hw(void) {
 
 /* A sleep waits for the 6507 to get there. */
 void sleep_until(absolute_time_t t) { mdfw_wait(NULL, NULL, mdfw_cycle_of_us(t)); }
-void sleep_us(uint64_t us) { sleep_until(mdfw_time_us() + us); }
+void sleep_us(uint64_t us) {
+  if (us) mdfw_time_settle();
+  sleep_until(mdfw_time_us() + us);
+}
 void sleep_ms(uint32_t ms) { sleep_us((uint64_t)ms * 1000u); }
 /* A timer's callback may do this one, and there it takes no time. */
 void busy_wait_until(absolute_time_t t) {
   if (mdfw_turn_self() != MDFW_CONSOLE) sleep_until(t);
 }
-void busy_wait_us(uint64_t us) { busy_wait_until(mdfw_time_us() + us); }
+void busy_wait_us(uint64_t us) {
+  if (us) mdfw_time_settle();
+  busy_wait_until(mdfw_time_us() + us);
+}
 void busy_wait_us_32(uint32_t us) { busy_wait_us(us); }
 void busy_wait_ms(uint32_t ms) { busy_wait_us((uint64_t)ms * 1000u); }
 

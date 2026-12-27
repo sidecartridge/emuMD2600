@@ -10,6 +10,7 @@
  *              plain variables enough here.
  */
 
+#include "durations.h"
 #include "engine.h"
 #include "hardware/sync.h"
 #include "pico.h"
@@ -22,7 +23,10 @@
 /* 0 on the emulator's thread too: the timer's interrupt is core 0's. */
 uint get_core_num(void) { return mdfw_turn_self() == 1 ? 1u : 0u; }
 
-static uint64_t deadline(uint64_t us) { return mdfw_cycle_of_us(mdfw_time_us() + us); }
+static uint64_t deadline(uint64_t us) {
+  if (us) mdfw_time_settle();
+  return mdfw_cycle_of_us(mdfw_time_us() + us);
+}
 
 /* ------------------------------------------------------------------ */
 /* Events (SEV / WFE)                                                   */
@@ -122,6 +126,7 @@ static bool fifo_pop(uint32_t *v, uint64_t until) {
   *v = f->buf[f->head];
   f->head = (f->head + 1) % FIFO_DEPTH;
   f->count--;
+  mdfw_found(MDFW_POLL_FIFO_IN);
   mdfw_wake(MDFW_POLL_FIFO_OUT);
   return true;
 }
@@ -130,7 +135,6 @@ bool multicore_fifo_rvalid(void) {
   fifo_t *f = fifo_in();
   if (has_word(f)) mdfw_spin();
   else mdfw_idle(MDFW_POLL_FIFO_IN);
-  if (has_word(f)) mdfw_found();
   return has_word(f);
 }
 

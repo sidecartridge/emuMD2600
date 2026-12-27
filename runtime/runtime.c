@@ -30,6 +30,7 @@
 static const emumd2600_host_t *s_host;
 static bool s_on, s_ended, s_reboot_pending;
 static uint64_t s_boot_at MDFW_KEEP;      /* pending: the cycle the board is back */
+static bool s_shut;                       /* its shutdown() has run, for that */
 static bool s_change;                     /* the other image is to run now */
 static bool s_count_contentions; /* and do not end the run */
 static bool s_started; /* init is over, and it returned s_init_rc */
@@ -293,7 +294,7 @@ static void boot(const emumd2600_host_t *host, start_t start) {
   while (n > 1 && s_sd_root[n - 1] == '/') s_sd_root[--n] = 0;
 
   /* What a test built as one program still holds from its last run. */
-  s_power_gone = s_ended = s_reboot_pending = s_change = s_started = false;
+  s_power_gone = s_ended = s_reboot_pending = s_change = s_started = s_shut = false;
   if (cold) mdfw_board->reboot_at = MDFW_NEVER; /* a watchdog counts on in the other image */
   s_init_rc = 0;
   const char *contention = mdfw_option("contention");
@@ -316,7 +317,7 @@ static void boot(const emumd2600_host_t *host, start_t start) {
 static void shut_down(void) {
   if (!s_on) return;
   if (!s_can_leave) mdfw_runtime_flash_no_cut();
-  if (mdfw_app.shutdown && !s_power_gone) mdfw_app.shutdown();
+  if (mdfw_app.shutdown && !s_power_gone && !s_shut) mdfw_app.shutdown();
   log_end();
   s_on = false;
   mdfw_core_stop(0);
@@ -324,6 +325,8 @@ static void shut_down(void) {
   mdfw_runtime_bt_power_off();
   mdfw_runtime_wifi_power_off();
   mdfw_runtime_timers_reset();
+  /* At the end of the run the files are closed, so that a test finds them whole. */
+  mdfw_runtime_fatfs_forget(s_power_gone || s_change || s_reboot_pending);
   mdfw_runtime_fatfs_reset();
   mdfw_runtime_flash_power_off();
   mdfw_time_reset();
@@ -381,6 +384,18 @@ static void reboot_if_asked(void) {
  * a cold console reads it, and it has to serve by then. */
 #define ALONE_SECONDS 2u
 
+/* The jump was taken: its shutdown() runs here and not in shut_down(), as the
+ * run may end in it, and then the other image never starts. */
+static bool gives_way(void) {
+  if (!s_change) return false;
+  s_shut = true;
+  s_can_leave = true;
+  if (mdfw_app.shutdown && _setjmp(s_leave) == 0) mdfw_app.shutdown();
+  s_can_leave = false;
+  if (s_ended) s_change = false;
+  return s_change;
+}
+
 static bool image_alone(int *rc) {
   s_can_leave = true;
   (void)_setjmp(s_leave); /* a callback's reboot comes back here, and goes on */
@@ -408,7 +423,7 @@ static bool image_alone(int *rc) {
   }
   s_can_leave = false;
   *rc = s_init_rc;
-  return !s_change;
+  return !gives_way();
 }
 
 /* The 6507 and the board would both drive the bus. */
@@ -476,7 +491,7 @@ static bool image_bus(const emumd2600_cycle_t *c, emumd2600_answer_t *a) {
     *a = s_answer;
   }
   s_can_leave = false;
-  return done;
+  return done || !gives_way();
 }
 
 /* Its RAM is saved before a script can write it. */

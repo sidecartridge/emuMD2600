@@ -421,7 +421,7 @@ bool banks_start(const void *banks, const BankScheme *scheme) {
   if (kind != HOTSPOTS) mdfw_log("banks_start: %s's loop does not hear the command channel", scheme->name);
 #endif
   s_banks = banks;
-  mdfw_time_serve(banks, (size_t)scheme->banks * ROMEMUL_ROM_SIZE);
+  mdfw_time_serve(banks, (size_t)scheme->banks * ROMEMUL_ROM_SIZE, false);
   s_scheme = scheme;
   s_kind = kind;
   s_watchers = watchers;

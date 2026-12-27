@@ -187,6 +187,7 @@ void mdfw_engine_cycle(uint16_t addr) {
 }
 
 emumd2600_answer_t mdfw_engine_answer(void) {
+  mdfw_time_unasked();
   if (!mdfw_engine_live()) return (emumd2600_answer_t){0, 0};
   if (!(s_addr & CE)) return (emumd2600_answer_t){0, s_stuff.low};
   const uint32_t offset = s_addr & OFFSET_MASK;
@@ -204,8 +205,7 @@ bool romemul_start(const RomemulEntry *rom) {
     return false;
   }
   for (uint32_t q = 0; q < MDFW_QUARTERS; q++) s_rom[q] = rom;
-  mdfw_time_serve(rom, ROMEMUL_ROM_SIZE);
-  for (uint32_t i = 0; i < ROMEMUL_ROM_SIZE; i++) mdfw_time_landed(&rom[i]); /* before it served */
+  mdfw_time_serve(rom, ROMEMUL_ROM_SIZE, true);
   return true;
 }
 
@@ -231,7 +231,7 @@ uint32_t romemul_watchTake(int watchSm) {
   if (watchSm < 1 || watchSm > WATCHERS) panic("romemul_watchTake(%d): no such watcher", watchSm);
   watch_t *w = &s_watch[watchSm - 1];
   if (!w->events) mdfw_idle(MDFW_POLL_WATCH + (unsigned)watchSm - 1u);
-  if (w->events) mdfw_found();
+  if (w->events) mdfw_found(MDFW_POLL_WATCH + (unsigned)watchSm - 1u);
   const uint32_t events = w->events;
   w->events = 0;
   return events;
@@ -255,13 +255,13 @@ static group_t *group_of(PIO pio, uint sm) {
 bool pio_sm_is_rx_fifo_empty(PIO pio, uint sm) {
   const group_t *g = group_of(pio, sm);
   if (!g->count) mdfw_idle(GROUP_POLL(sm));
-  if (g->count) mdfw_found();
   return !g->count;
 }
 
 uint32_t pio_sm_get(PIO pio, uint sm) {
   group_t *g = group_of(pio, sm);
   if (!g->count) return 0;
+  mdfw_found(GROUP_POLL(sm));
   const uint32_t addr = g->fifo[0];
   g->count--;
   memmove(g->fifo, g->fifo + 1, g->count * sizeof(g->fifo[0]));

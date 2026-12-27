@@ -11,6 +11,7 @@
  *              it waits, and keeps core 0's interrupts for after it. A cycle
  *              at the address is enough: how long it holds is not modelled.
  */
+#include "durations.h"
 #include "engine.h"
 #include "pico.h"
 #include "turns.h"
@@ -27,6 +28,7 @@ static bool on_trigger(void *arg) {
 bool handover_waitTrigger(uint32_t waitUs) {
   if (!waitUs) return false; /* mdfw_wait() would look once */
   const uint32_t interrupts = save_and_disable_interrupts();
+  if (waitUs) mdfw_time_settle();
   const bool seen = mdfw_wait(on_trigger, NULL, mdfw_cycle_of_us(mdfw_time_us() + waitUs));
   restore_interrupts(interrupts);
   return seen;
