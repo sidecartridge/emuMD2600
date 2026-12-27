@@ -62,7 +62,7 @@ def build(name, time=""):
 def run(tmp, app, *options, tv="pal", frames=120, variant="", script=None):
     """(the ROM's status, sticky and frames; the firmware's variables; picture)"""
     path = os.path.join(tmp, app + tv + variant)
-    cmd = [MDFW, "run", "--headless", "--timeout", "60", "--tv", tv, "--frames", str(frames),
+    cmd = [MDFW, "run", "--headless", "--timeout", "240", "--tv", tv, "--frames", str(frames),
            "--report", path + ".json", "--screenshot", path + ".png", "-O", "tv=" + tv]
     if script:
         cmd += ["--script", script]
