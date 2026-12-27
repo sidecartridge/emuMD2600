@@ -80,6 +80,10 @@ def check_flash(tmp):
     assert os.path.getsize(os.path.join(here, "f.bin")) == 16 << 20
     v, _ = run(tmp, "blank", cwd=here)
     assert v["s_runs"] == 0, v
+    for options, said in ((("flash=g.bin",), "cannot read g.bin: the flash is blank"),
+                          (("flash_save=1",), "flash_save has no flash=FILE"), (("flash=f.bin",), None)):
+        _, text = run(tmp, "said", *options, cwd=here)
+        assert said in text if said else "warning" not in text, text
 
 
 def check_cores(tmp):

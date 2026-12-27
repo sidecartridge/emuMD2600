@@ -153,6 +153,7 @@ void mdfw_runtime_power_cut(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
   s_power_gone = true;
+  mdfw_runtime_fatfs_power_cut();
   fault_v(EMUMD2600_END_POWER_CUT, "the power was cut ", fmt, ap);
   va_end(ap);
   leave();
@@ -316,7 +317,7 @@ static void boot(const emumd2600_host_t *host, start_t start) {
 static void shut_down(void) {
   if (!s_on) return;
   if (!s_can_leave) mdfw_runtime_flash_no_cut();
-  if (mdfw_app.shutdown && !s_power_gone) mdfw_app.shutdown();
+  if (mdfw_app.shutdown && !s_power_gone && !s_change) mdfw_app.shutdown();
   log_end();
   s_on = false;
   mdfw_core_stop(0);
@@ -381,6 +382,17 @@ static void reboot_if_asked(void) {
  * a cold console reads it, and it has to serve by then. */
 #define ALONE_SECONDS 2u
 
+/* The jump was taken: its shutdown() runs here and not in shut_down(), as the
+ * run may end in it, and then the other image never starts. */
+static bool gives_way(void) {
+  if (!s_change) return false;
+  s_can_leave = true;
+  if (mdfw_app.shutdown && _setjmp(s_leave) == 0) mdfw_app.shutdown();
+  s_can_leave = false;
+  if (s_ended) s_change = false;
+  return s_change;
+}
+
 static bool image_alone(int *rc) {
   s_can_leave = true;
   (void)_setjmp(s_leave); /* a callback's reboot comes back here, and goes on */
@@ -408,7 +420,7 @@ static bool image_alone(int *rc) {
   }
   s_can_leave = false;
   *rc = s_init_rc;
-  return !s_change;
+  return !gives_way();
 }
 
 /* The 6507 and the board would both drive the bus. */
@@ -476,7 +488,7 @@ static bool image_bus(const emumd2600_cycle_t *c, emumd2600_answer_t *a) {
     *a = s_answer;
   }
   s_can_leave = false;
-  return done;
+  return done || !gives_way();
 }
 
 /* Its RAM is saved before a script can write it. */

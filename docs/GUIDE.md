@@ -396,7 +396,7 @@ tools/mdfw run ... -O flash=f.bin -O settings=0 app.mdfw                     # t
   comes after, and the run ends with status 13. The report's `board` says which it was
   and its address. A run with no cut has the total in `mdfw.flash_writes`.
 - **The next run** is the power-on: it has the flash and the card as they were left, and
-  no more. Without `settings=0`, a settings sector left blank gets Booster's settings made. With
+  no more. A file of the card is as long as at its last `f_sync()` or `f_close()`. Without `settings=0`, a settings sector left blank gets Booster's settings made. With
   Booster, `mdfw.in_booster` says which image runs.
 - **A copy of an app** is not what the next run starts, as the app is the `.mdfw` that you
   give. So look at `mdfw.slot` in the run that was cut: 0, nothing wrote the slot's first

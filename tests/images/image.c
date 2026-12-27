@@ -7,7 +7,7 @@
  * Each notes what it finds. Options: from=main, timer or core1, who does it; us=N,
  * when; watchdog=MS, a reboot that the app asks for before it jumps, at once or
  * with late=1 as it falls due; stay=1, a Booster that does not reboot; before=US,
- * an app that jumps then, and does not serve.
+ * an app that jumps then, and does not serve; hook=1, a flash write at its end.
  */
 #include <string.h>
 
@@ -22,6 +22,7 @@
 extern bool romemul_start(const uint8_t *rom);
 
 #define FLASH_AT 0x100000u
+#define HOOK_AT 0x200000u
 #define LED 4u
 
 static uint8_t s_rom[4096] __attribute__((aligned(4096)));
@@ -100,4 +101,8 @@ static void run(void) {
   for (;;) sleep_ms(1000);
 }
 
-const mdfw_app_t mdfw_app = {.name = MDFW_NAME, .version = "v0", .main = run};
+static void hook(void) {
+  if (mdfw_option_int("hook", 0)) flash_range_erase(HOOK_AT, FLASH_SECTOR_SIZE);
+}
+
+const mdfw_app_t mdfw_app = {.name = MDFW_NAME, .version = "v0", .main = run, .shutdown = hook};

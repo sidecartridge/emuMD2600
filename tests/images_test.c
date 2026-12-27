@@ -169,6 +169,16 @@ static void check_power(void) {
   s_plugin->power_off();
 }
 
+/* What the app's shutdown() writes, as it jumps, is its third write: with the
+ * power cut there Booster never starts. */
+static void check_cut(void) {
+  power_on("us=2000\nhook=1\nflash.cut=3");
+  for (int n = 0; n < 60000; n++) bus(1, 0x80, 0);
+  CHECK(s_ends == 1 && strstr(s_why, "at flash write 3, "));
+  CHECK(value("mdfw.flash_writes") == 2 && value("mdfw.changes") == 0);
+  s_plugin->power_off();
+}
+
 /* The app's watchdog goes on counting in Booster, which would stay. */
 static void check_watchdog(void) {
   power_on("us=1000\nwatchdog=5\nstay=1");
@@ -252,6 +262,7 @@ int main(int argc, char **argv) {
     }
     check_one_call();
     check_power();
+    check_cut();
     check_watchdog();
     dlclose(lib);
   }
