@@ -240,7 +240,8 @@ those gets a warning. With no `uuid`, a `uuid.txt` beside
   another in quotes finds the one beside it first.
 - **`pico/runtime_init.h`** has the `PICO_RUNTIME_INIT_FUNC_*` macros. Those functions
   run before `main()`, in the order of their priorities, at each start of the board,
-  and the `PER_CORE` ones on core 1 too. The SDK's own ones are not there.
+  and the `PER_CORE` ones on core 1 too. The SDK's own ones are not there. C++ constructors
+  run before them here, and after them on the board.
 - **`EMUMD=1`** is defined, and `PICO_ON_DEVICE=0`, for code that has to differ.
 - **Pointers have 64 bits here.** `(uint32_t)&symbol - XIP_BASE` needs
   `uintptr_t`, and a pointer does not fit in the FIFO between the cores. Enums and

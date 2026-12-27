@@ -477,6 +477,7 @@ static bool cycles_until(const emumd2600_cycle_t *c) {
     if (s_change) return false;
     mdfw_turns_set_cycle(mdfw_cycle() + 1u);
     mdfw_engine_cycle(c->addr);
+    if (mdfw_engine_stuffed() && c->write) mdfw_board->stuffed_writes++;
     mdfw_engine_switched();
     /* The byte is taken before what the cores do in this cycle, but for a
      * switch to another bank. */
@@ -493,7 +494,6 @@ static bool cycles_until(const emumd2600_cycle_t *c) {
   }
   if (c->write && c->addr >= 0x1000 && s_answer.drive) contention(c->addr);
   if (!c->write && c->addr >= 0x1000) mdfw_time_taken(c->addr);
-  if (mdfw_engine_stuffed() && c->write) mdfw_board->stuffed_writes++;
   hash(c->cycle << 29 ^ (uint64_t)c->addr << 16 ^ (uint64_t)s_answer.data << 8 ^ s_answer.drive);
   return true;
 }

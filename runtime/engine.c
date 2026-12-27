@@ -308,12 +308,15 @@ void romemul_stuffStream(const uint8_t *bytes, uint32_t count) {
   stuff_fill();
 }
 
+/* A 0 is an answer and takes no time, but a loop may wait for the first byte. */
 uint32_t romemul_stuffLeft(void) {
   if (s_stuff.left) mdfw_idle(STUFF_POLL_LEFT);
+  else mdfw_spin_on(STUFF_POLL_LEFT);
   return s_stuff.left;
 }
 
 uint32_t romemul_stuffFifoLevel(void) {
-  mdfw_idle(STUFF_POLL_LEVEL); /* the wait may be for the first byte too */
+  if (s_stuff.count) mdfw_idle(STUFF_POLL_LEVEL);
+  else mdfw_spin_on(STUFF_POLL_LEVEL);
   return s_stuff.count;
 }

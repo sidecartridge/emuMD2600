@@ -76,6 +76,8 @@ void mdfw_clock_asked(uint64_t us);
 /* Something that says yes at once, as a free lock: a loop round it alone waits
  * for a variable, and ends the turn after very many. */
 void mdfw_spin(void);
+/* The same for a source that has not begun: the wait ends when it does. */
+void mdfw_spin_on(unsigned source);
 
 /* ---- Locks ------------------------------------------------------------- */
 
