@@ -166,9 +166,15 @@ void multicore_fifo_drain(void) {
 /* Core 1                                                               */
 /* ------------------------------------------------------------------ */
 
+static void (*s_entry)(void);
+static void core1(void) {
+  mdfw_runtime_initialize(1);
+  s_entry();
+}
 void multicore_launch_core1(void (*entry)(void)) {
   memset(s_fifo, 0, sizeof(s_fifo));
-  mdfw_core_start(1, entry);
+  s_entry = entry;
+  mdfw_core_start(1, core1);
 }
 void multicore_launch_core1_with_stack(void (*entry)(void), uint32_t *stack_bottom,
                                        size_t stack_size_bytes) {

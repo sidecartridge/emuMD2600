@@ -43,6 +43,7 @@ typedef struct {
   uint8_t slot;          /* flash.c: whether the board could start from it */
   uint64_t contentions;
   uint64_t served;     /* a hash of every cycle and its answer */
+  uint32_t stuffed_writes; /* those that took a byte of the stream */
   uint32_t dark_reads; /* the 6507's reads of a cartridge that serves nothing */
   uint8_t in_booster;  /* Booster runs */
   uint32_t changes;    /* from an image to the other */
@@ -108,6 +109,8 @@ void mdfw_runtime_flash_no_cut(void);
 void mdfw_runtime_flash_given(void);
 void mdfw_runtime_flash_booster(void);
 const char *mdfw_runtime_flash_boot_app(void);
+/* What the firmware runs before main(), or before what core 1 does. */
+void mdfw_runtime_initialize(int core);
 void mdfw_runtime_fatfs_reset(void);
 /* Closes them. `lose`: what was not synced is not in the card. */
 void mdfw_runtime_fatfs_forget(bool lose);

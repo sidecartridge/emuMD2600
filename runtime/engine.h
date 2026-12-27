@@ -48,6 +48,8 @@ void mdfw_engine_serve(const void *bank);
 void mdfw_engine_serve_quarters(uint32_t first, uint32_t count, const void *bank);
 void mdfw_engine_changed(void);
 bool mdfw_engine_switched(void);
+/* Says once that a byte of the bus stuffing was used. */
+bool mdfw_engine_stuffed(void);
 /* The watchers of hotspots, a scheme's and the firmware's own, share pio2's
  * state machines, and its program, loaded for one width. Takes `count` and
  * returns the first; or -1 with those that `room` had left taken, as the board

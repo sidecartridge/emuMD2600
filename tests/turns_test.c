@@ -357,6 +357,54 @@ static void check_stuff(const char *options) {
   stop();
 }
 
+/* A loop round the level alone, or what is left, waits for the first byte, which an
+ * alarm gives; a 0 takes no time. The report counts the writes that got one, the one
+ * that the firmware reboots on too, and not a read that did. */
+static bool s_by_left;
+static uint32_t asked(void) { return s_by_left ? romemul_stuffLeft() : romemul_stuffFifoLevel(); }
+static uint32_t stuffed_writes(void) {
+  for (const emumd2600_variable_t *v = s_plugin->variables; v->name; v++) {
+    if (!strcmp(v->name, "mdfw.stuffed_writes")) return *(const volatile uint32_t *)v->at;
+  }
+  return 99;
+}
+static int64_t on_stream(alarm_id_t id, void *arg) {
+  romemul_stuffStream(s_bytes, 6);
+  return 0;
+}
+static void fw_first(void) {
+  s_left = 0;
+  serve();
+  romemul_stuffStart();
+  s_ended_at = (uint32_t)mdfw_cycle();
+  for (int i = 0; i < 3; i++) asked();
+  s_ended_at = (uint32_t)mdfw_cycle() - s_ended_at;
+  add_alarm_in_us(1000, on_stream, NULL, true);
+  while (!asked()) {
+  }
+  s_left = (uint32_t)mdfw_time_us();
+  while (romemul_stuffFifoLevel()) {
+  }
+  watchdog_reboot(0, 0, 0);
+  for (;;) tight_loop_contents();
+}
+static void check_first(const char *options, bool by_left) {
+  s_by_left = by_left;
+  start(fw_first, options);
+  store(0x5B, 0xFF); /* no stream yet */
+  while (mdfw_time_us() < 1100) console_read(0x1000);
+  CHECK(s_left == 1000 && s_ended_at == 0 && stuffed_writes() == 0);
+  for (int i = 0; i < 3; i++) store(0x5B, 0xFF);
+  store(0x80, 0xFF); /* the RAM */
+  console_read(0x1000);
+  low(0x5B); /* a read */
+  CHECK(stuffed_writes() == 3);
+  for (int i = 0; i < 4; i++) store(0x5B, 0xFF); /* and two are left */
+  for (int i = 0; i < 1000000 && s_left; i++) console_read(0x1000); /* it starts again */
+  CHECK(stuffed_writes() == 5 && s_left == 0 && !s_end_code);
+  stop();
+}
+
 /* Not beside a hotspot's watcher; what it took stays taken. */
 static void fw_stuff_late(void) {
   serve();
@@ -1101,6 +1149,10 @@ int main(int argc, char **argv) {
   check_stuff("");
   check_stuff("every_cycle=1");
   check_stuff_late();
+  for (int left = 0; left < 2; left++) {
+    check_first("", left);
+    check_first("every_cycle=1", left);
+  }
   check_wake_idle();
   check_clock();
   check_waits();

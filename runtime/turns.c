@@ -362,6 +362,15 @@ void mdfw_spin(void) {
   if (++c->spins >= SPINS) idle_wait(c, CLOCK_CYCLES);
 }
 
+void mdfw_spin_on(unsigned source) {
+  if (s_self == MDFW_CONSOLE) {
+    console_read();
+    return;
+  }
+  s_core[s_self].sources |= 1ull << source;
+  mdfw_spin();
+}
+
 /* ------------------------------------------------------------------ */
 /* Locks                                                                */
 /* ------------------------------------------------------------------ */
